@@ -1,0 +1,30 @@
+# Markdown stays local: only the README is published
+*.md
+!/README.md
+
+# Data, video, model weights
+data/
+videos/
+*.mp4
+*.mov
+*.MOV
+*.avi
+*.pt
+*.pth
+*.onnx
+*.ckpt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Tooling / OS
+.claude/settings.local.json
+.DS_Store
+.idea/
+.vscode/
