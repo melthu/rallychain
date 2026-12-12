@@ -28,3 +28,7 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# Out-of-fold predictions (regenerate with scripts/)
+results/oof/
+*.log
