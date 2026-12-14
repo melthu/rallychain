@@ -28,7 +28,8 @@ ROWS = [  # (model key, label, group)
     ("nn_B2_vq", "B2: + 128-code shot vocabulary (VQ)", "B"),
     ("nn_B_players_memory", "B: + players + memory", "B"),
     ("blend_nn_A_gru+lgbm", "D: GRU (A) + LightGBM", "D"),
-    ("blend_nn_C_players_memory+lgbm", "D: C players+memory + LightGBM", "D"),
+    ("blend_nn_C_players+lgbm", "D: C players + LightGBM", "D"),
+    ("blend_nn_C_memory+lgbm", "D: C memory + LightGBM", "D"),
     ("blend_nn_C_gru_players+lgbm", "D: C GRU + players + LightGBM", "D"),
     ("blend_nn_C_gru_players_memory+lgbm", "D: C GRU + players + memory + LightGBM", "D"),
 ]
@@ -46,8 +47,8 @@ def load(path):
 
 def main():
     m = {**load("results/metrics.jsonl"), **load("results/nn_metrics.jsonl")}
-    lines = ["| Model | Seeds | Top-1 | 95% CI (by match) | Top-3 | NLL | ECE | Macro-F1 | Landing error, median | Folds above the bar |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+    lines = ["| Model | Seeds | Top-1 | 95% CI (by match) | Top-3 | NLL | ECE | Macro-F1 | Landing NLL | Landing error | Folds above the bar |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
     bar = m["lgbm_contact+reg"]
     shown = []
     for key, label, grp in ROWS:
@@ -55,13 +56,17 @@ def main():
             continue
         r = m[key]; shown.append((key, label, grp, r))
         ci = r.get("top1_ci95")
-        land = f"{r['land_med_cm_pred'] / 100:.2f} m" if "land_med_cm_pred" in r else "—"
+        land = (f"{r['land_nll']:.2f} | {r['land_med_cm_truetype'] / 100:.2f} m" if "land_nll" in r else "— | —")
         wins = "—"
-        if "per_fold_top1" in r and key != "lgbm_contact+reg" and "per_fold_top1" in bar:
+        if "per_fold_top1" in r and grp != "baseline" and "per_fold_top1" in bar:
             wins = f"{sum(a > b for a, b in zip(r['per_fold_top1'], bar['per_fold_top1']))}/5"
         lines.append(f"| {label} | {r.get('seeds', '—')} | {r['top1']:.1%} | "
                      f"{ci[0]:.1%}–{ci[1]:.1%} | {r['top3']:.1%} | {r['nll']:.3f} | {r['ece']:.1%} | "
-                     f"{r['macro_f1']:.3f} | {land} | {wins} |".replace("%", "%") if ci else "")
+                     f"{r['macro_f1']:.3f} | {land} | {wins} |")
+    g = m.get("landing_type_only_gmm")
+    if g:
+        lines.append(f"| Landing reference: per-type mixture, no context | — | — | — | — | — | — | — | "
+                     f"{g['land_nll']:.2f} | {g['land_med_cm_truetype'] / 100:.2f} m | — |")
     open("results/nn_results_table.md", "w").write("\n".join(lines) + "\n")
     print("\n".join(lines))
 

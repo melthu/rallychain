@@ -78,9 +78,12 @@ def court_view(name, rs, mi):
     te = [r for r in rs if r.fold == 0 and 9 <= len(r.y) <= 12 and r.is_target.sum() >= 8
           and not np.isnan(r.land).any()]
     r = te[len(te) // 3]
-    b = R.extras([r], R.collate([r], pids), mi)
+    sub = [q for q in rs if q.match == r.match]  # whole match, so the memory sees earlier rallies
+    b = R.extras(sub, R.collate(sub, pids), mi)
+    k = sub.index(r)
     with torch.no_grad():
         P, h = m.predict(b)
+    P, h = P[k:k + 1], h[k:k + 1]
     # grid in the hitter frame
     gx, gy = np.meshgrid(np.linspace(-1.1, 1.1, 90), np.linspace(-1.1, 1.1, 180))
     G = torch.tensor(np.stack([gx, gy], -1), dtype=torch.float32)

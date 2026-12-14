@@ -6,7 +6,7 @@ ShuttleSet + ShuttleSet22 (94 matches, 81,939 strokes after deduping).
 This first step is the **baselines** for next-shot type: a Markov chain, an HMM and LightGBM on
 raw dataset fields only, all with 5-fold cross-validation by match on the 80 development matches.
 The 14 locked test matches (`splits/test_matches.csv`) are filtered out at load time and are not
-scored here.
+scored here. The neural models (A–D) are further down: [Neural models](#neural-models-a-b-c-d-from-the-dec-12-proposal).
 
 ![accuracy](results/figures/accuracy.png)
 
@@ -87,6 +87,92 @@ Evidence below comes from `scripts/audit_fields.py` (dev matches + test matches 
 The `leaky` run (at contact + the target stroke's own backhand / around-head flags) reaches 48.2%,
 which shows how a small leak looks like a real gain.
 
+## Neural models (A, B, C, D from the Dec 12 proposal)
+
+Overnight run, 2026-12-14. Same 5 match folds and the same inner early-stopping split as LightGBM;
+the 14 locked test matches are never loaded. All networks use the agreed output contract:
+P(type) over the 18 types, then a 3-Gaussian landing mixture per type (sigma floor 30 cm).
+
+![neural results](results/figures/nn_accuracy.png)
+
+**Headline.** A single network now ties LightGBM: the rally transformer with a memory of earlier
+rallies in the match (C memory) gets 47.2% top-1 and a type log loss of 1.322 against LightGBM's
+47.7% / 1.323. Blending it with LightGBM (D) gives **48.6% top-1, 86.8% top-3, NLL 1.293,
+calibration error 1.1%**, above LightGBM on all 5 folds. The blend weight was fit on the other
+four folds each time and came out 0.5 every fold, so the two models carry different information.
+
+What each experiment says:
+
+* **Architecture barely matters on its own** (as MT-HTA and HITinnes found): transformer, GRU and
+  the stroke-autoencoder model all land at 45.6–46.1% for one seed, about LightGBM without player
+  ids. LightGBM trained on the exact tensors the networks see scores the same, so the inputs and
+  frame conversion are not the problem. Averaging 3 seeds adds about half a point.
+* **History**: the last stroke alone gives 45.4%; all of the rally gives about 45.9% (1 seed each).
+  Most of the signal is the previous shot plus where both players are at contact.
+* **Contact-time positions** barely change top-1 but lower log loss: 1.364 without them against
+  1.348–1.353 for the other one-seed transformer runs.
+* **Match memory is the one module that clearly pays** (+0.9 top-1, -0.010 NLL vs A at 3 seeds):
+  each stroke attends to summaries of earlier rallies in the same match (each player's strokes and
+  who won). It is the input LightGBM cannot see.
+* **Player vectors** help top-1 (+0.5) but make log loss and the landing head worse: with 42 players
+  and 64 training matches per fold they overfit, even with unknown-player dropout. Matches PR #3's
+  finding that player ids hurt the value model.
+* **B, mel's autoencoder idea**: the masked stroke autoencoder learns a clean stroke space (figure
+  below), but pretraining it did not help prediction (45.7% with pretraining vs 45.9% without, 1
+  seed). B2's 128-code vocabulary used only 41 codes and they mostly re-discover the 18 labels
+  (type entropy 2.55 nats, 0.15 given the code); a few merge labels the annotators split, e.g.
+  drop with passive drop and half smash with back-court drive. Worth revisiting for the playstyle
+  study, with the type taken out of the codes' inputs.
+* **Landing** is the hard part. Given the true type, the networks' landing density beats a
+  context-free per-type mixture (NLL 10.31 vs 10.53, median error of the mean 1.50 m vs 1.82 m),
+  mostly by placing depth well; straight vs cross is still close to a coin flip. GRU and player
+  versions are worse here even when their type accuracy is better.
+
+| Model | Seeds | Top-1 | 95% CI (by match) | Top-3 | NLL | ECE | Macro-F1 | Landing NLL | Landing error | Folds above the bar |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Markov, order 2 | — | 43.3% | 42.3%–44.3% | 81.7% | 1.476 | 0.8% | 0.174 | — | — | — |
+| LightGBM, no player ids | — | 46.3% | 45.2%–47.5% | 85.3% | 1.343 | 1.9% | 0.256 | — | — | — |
+| LightGBM, at contact (the bar) | — | 47.7% | 46.5%–49.0% | 86.4% | 1.323 | 3.2% | 0.277 | — | — | — |
+| A: rally transformer (dropout 0.1) | 1 | 45.6% | 44.1%–46.8% | 84.8% | 1.357 | 3.2% | 0.245 | 10.34 | 1.52 m | 0/5 |
+| A: rally transformer (dropout 0.3) | 3 | 46.3% | 44.9%–47.7% | 85.3% | 1.332 | 1.6% | 0.245 | 10.31 | 1.50 m | 0/5 |
+| A: GRU instead of transformer (dropout 0.1) | 1 | 46.1% | 44.7%–47.3% | 85.1% | 1.346 | 1.9% | 0.245 | 10.63 | 1.59 m | 0/5 |
+| A: GRU (dropout 0.3) | 1 | 46.1% | 44.8%–47.4% | 85.2% | 1.339 | 1.5% | 0.243 | 10.67 | 1.72 m | 0/5 |
+| A: history = last stroke only | 1 | 45.4% | 44.0%–46.7% | 85.2% | 1.348 | 1.5% | 0.242 | 10.32 | 1.50 m | 0/5 |
+| A: history = last 2 strokes | 1 | 45.3% | 43.9%–46.5% | 85.1% | 1.353 | 2.3% | 0.242 | 10.34 | 1.50 m | 0/5 |
+| A: history = last 4 strokes | 1 | 45.6% | 44.3%–46.8% | 84.9% | 1.352 | 2.8% | 0.248 | 10.33 | 1.51 m | 0/5 |
+| A: without contact-time positions | 1 | 46.0% | 44.9%–47.1% | 84.6% | 1.364 | 2.0% | 0.235 | 10.43 | 1.55 m | 0/5 |
+| C: A + player vectors | 3 | 46.9% | 45.4%–48.2% | 85.7% | 1.338 | 2.1% | 0.253 | 10.56 | 1.61 m | 1/5 |
+| C: A + memory of earlier rallies | 3 | 47.2% | 45.9%–48.5% | 85.6% | 1.322 | 1.8% | 0.253 | 10.38 | 1.57 m | 1/5 |
+| C: GRU + players + memory | 3 | 47.1% | 45.9%–48.3% | 85.6% | 1.326 | 1.7% | 0.250 | 10.59 | 1.81 m | 1/5 |
+| B: stroke autoencoder + transformer | 1 | 45.7% | 44.3%–47.0% | 84.8% | 1.353 | 2.2% | 0.240 | 10.31 | 1.44 m | 0/5 |
+| B: same, no autoencoder pretraining | 1 | 45.9% | 44.4%–47.2% | 85.0% | 1.347 | 2.3% | 0.250 | 10.35 | 1.52 m | 0/5 |
+| B2: + 128-code shot vocabulary (VQ) | 1 | 44.8% | 43.5%–46.1% | 84.3% | 1.375 | 3.7% | 0.234 | 10.35 | 1.59 m | 0/5 |
+| D: GRU (A) + LightGBM | — | 48.3% | 47.0%–49.6% | 86.8% | 1.299 | 1.0% | 0.271 | — | — | 5/5 |
+| D: C players + LightGBM | — | 48.1% | 46.8%–49.4% | 86.6% | 1.307 | 1.8% | 0.273 | — | — | 5/5 |
+| D: C memory + LightGBM | — | 48.6% | 47.3%–49.9% | 86.8% | 1.293 | 1.1% | 0.271 | — | — | 5/5 |
+| D: C GRU + players + memory + LightGBM | — | 48.4% | 47.1%–49.6% | 86.7% | 1.298 | 1.4% | 0.270 | — | — | 5/5 |
+| Landing reference: per-type mixture, no context | — | — | — | — | — | — | — | 10.53 | 1.82 m | — |
+
+Seeds = models averaged per fold (3-seed rows are seed ensembles; 1-seed rows are single models,
+so compare like with like). "Folds above the bar" counts folds where top-1 beats LightGBM at
+contact. Landing NLL is -log density per court unit² (1 unit ≈ 2 cm) given the true type; landing
+error is the median distance from the true-type mixture mean.
+
+### Visual checks
+
+Held-out rally, best single network (C memory): predicted landing density for each stroke (blue,
+all types weighted by P(type)), actual landing (x), hitter (orange), and the top-3 types.
+
+![court view](results/figures/court_view_C_memory.png)
+
+B's stroke latents (32-d, first two principal components, held-out strokes), one shot family at a time:
+
+![embeddings](results/figures/embeddings_B.png)
+
+B2's learned shot vocabulary, where the 16 most used codes land:
+
+![vq codes](results/figures/vq_codes_B2_vq.png)
+
 ## Running it
 
 ```bash
@@ -98,6 +184,13 @@ python scripts/audit_fields.py                     # leak audit numbers
 python scripts/run_seq_baselines.py                # majority, Markov 1/2, HMM 4/8/16/32
 python scripts/run_lgbm.py strict+reg default+reg contact+reg leaky+reg default+noid+reg
 python scripts/make_figures.py                     # results table + figures
+
+# neural models (CPU, about 8 min per config per seed on 2 threads; memory configs about 4x)
+python scripts/run_nn.py A_drop3 C_players C_memory --seeds 3   # configs are listed in run_nn.py
+python scripts/blend.py nn_C_memory                # D: blend with LightGBM, weights fit out of fold
+python scripts/landing_baseline.py                 # context-free landing reference
+python scripts/nn_table.py                         # results/nn_results_table.md + nn_accuracy.png
+python scripts/nn_figures.py C_memory B B2_vq      # court view, embeddings, VQ codes
 ```
 
 CPU only. Markov runs in seconds, LightGBM in about 2 minutes per feature set, the HMMs in
@@ -113,5 +206,7 @@ rallychain/markov.py      order-1 and order-2 Markov chains
 rallychain/hmm.py         discrete HMM, batched Baum-Welch
 rallychain/lgbm_features.py  raw-field lag table and feature sets
 rallychain/metrics.py     top-1/3, NLL, ECE, macro-F1, bootstrap CI
+rallychain/nn/seq.py      rally tensors: hitter-frame coords, history / contact / context fields
+rallychain/nn/models.py   A (transformer/GRU), C modules (player FiLM, match memory), B/B2 (stroke AE, VQ)
 splits/                   test_matches.csv (locked), matches.csv, cv_folds.csv
 ```
