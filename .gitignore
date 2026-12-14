@@ -32,3 +32,9 @@ venv/
 # Out-of-fold predictions (regenerate with scripts/)
 results/oof/
 *.log
+
+# Playstyle analysis outputs (regenerate with analysis/playstyles/run_all.sh)
+analysis/playstyles/*.pkl
+analysis/playstyles/*.npy
+analysis/playstyles/*.json
+analysis/playstyles/out/
