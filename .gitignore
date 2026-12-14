@@ -32,3 +32,4 @@ venv/
 # Out-of-fold predictions (regenerate with scripts/)
 results/oof/
 *.log
+video/results/*.pkl
