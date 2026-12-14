@@ -32,3 +32,6 @@ venv/
 # Out-of-fold predictions (regenerate with scripts/)
 results/oof/
 *.log
+
+# Value-model out-of-fold predictions (regenerate with scripts/run_value.py)
+results/value/*.pkl

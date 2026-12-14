@@ -1,0 +1,5 @@
+min_policy_prob,agree_with_pros,pros_actual,gain_direct,gain_direct_lo,gain_direct_hi,gain_dr,gain_dr_lo,gain_dr_hi,top_recommended
+0.2,0.4242,0.4922,0.008,0.0072,0.0087,0.0074,0.0022,0.012,"net 26%, smash 15%, short return 11%, lift 11%"
+0.1,0.3304,0.4922,0.0182,0.0173,0.0193,0.0218,0.013,0.0313,"smash 24%, push 24%, net 15%, short return 8%"
+0.05,0.2522,0.4922,0.0257,0.0245,0.027,0.0268,0.0142,0.0408,"push 36%, smash 31%, net 6%, short return 5%"
+0.02,0.1906,0.4922,0.0314,0.0298,0.0332,0.0287,0.0087,0.0433,"push 42%, smash 35%, defensive return drive 7%, net kill 4%"
