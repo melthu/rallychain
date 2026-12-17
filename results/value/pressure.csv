@@ -1,0 +1,11 @@
+,,value,lo,hi
+False,rallies,6133.0,5806.8,6470.1
+False,mean rally length,10.5762,10.2016,10.9952
+False,errors per stroke,0.0619,0.0596,0.0643
+False,winners per stroke,0.0326,0.031,0.0343
+False,"smash share, rear-court overhead",0.2174,0.1958,0.2396
+True,rallies,319.0,235.0,409.85
+True,mean rally length,12.0502,11.0582,13.1829
+True,errors per stroke,0.0494,0.043,0.0571
+True,winners per stroke,0.0336,0.0295,0.0392
+True,"smash share, rear-court overhead",0.2736,0.2338,0.3196
