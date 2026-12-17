@@ -41,3 +41,4 @@ analysis/playstyles/out/
 
 # Value-model out-of-fold predictions (regenerate with scripts/run_value.py)
 results/value/*.pkl
+video/results/*.pkl
