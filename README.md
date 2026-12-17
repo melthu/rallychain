@@ -10,7 +10,51 @@ scored here. The neural models (A–D) are further down: [Neural models](#neural
 
 ![accuracy](results/figures/accuracy.png)
 
-## Results (5-fold CV, 62,209 target strokes)
+## Eval harness (Dec 17): how every goal is scored from now on
+
+Every model for every goal is scored the same way, and every try is logged. Numbers further down
+this README are from before Dec 17 (80 dev matches, old folds) and are **not** comparable with the
+harness numbers.
+
+```
+ 94 matches ─┬─ 14 test    LOCKED (mel, Dec 11). data.load_strokes skips their files; asserted everywhere.
+             ├─  8 canary  out of CV and training; scored only by scripts/eval/canary_check.py
+             └─ 72 tuning  5 folds, women's/men's x year stratified, two shuffles:
+                              split A (seed 0) = where every number comes from
+                              split B (seed 1) = must agree before a change is accepted
+```
+
+| Piece | Where | What it does |
+|---|---|---|
+| Spec | `rallychain/eval/spec.json` | goals G1-G6, primary metric, gates, accept-rule numbers. The one file to edit. |
+| Splits | `rallychain/splits.py`, `splits/folds.csv` | roles + fold_a / fold_b for the 72 (written once, never drifts) |
+| Scorers | `rallychain/eval/scorers.py` | `score_g1` ... `score_g6`: overall + per-fold metrics; `check_gates` |
+| Models | `rallychain/eval/models.py` | registry: a model = `fit_predict(table, test_fold, seed)`; canary comes free |
+| Ledger | `results/ledger.jsonl` | append-only: every run, baseline, decision and canary check, with git sha |
+| Accept | `rallychain/eval/accept.py` | the hillclimb rule (below) |
+
+**Accept rule** (primary metric, per-fold gains paired, each side averaged over 3 seeds):
+mean gain > 2 SE and better on ≥ 4 of 5 folds on split A, **and** mean gain > 1 SE on split B.
+If the candidate is not shown better, it still wins a tie when it is simpler and the incumbent is not
+shown better. After every 10 accepted changes in a goal, `compare.py` asks for a canary check.
+
+G3 (simulator), G5 (tailoring) and G6 (video) have no model yet: their scorers exist with the
+interface the model has to fill, and `scripts/eval/selftest.py` checks them on synthetic data.
+
+```bash
+python scripts/eval/selftest.py                                       # seconds
+python scripts/eval/run.py g1 lgbm_contact --splits A B --seeds 0 1 2  # ~10 min
+python scripts/eval/run.py g1 nn_C_memory  --splits A B --seeds 0 1 2 --threads 2
+python scripts/eval/blend.py nn_C_memory lgbm_contact --splits A B --seeds 0 1 2
+python scripts/eval/run.py g2 value_lgbm   --splits A B --seeds 0 1 2  # ~1 min
+python scripts/eval/compare.py g1 <candidate>                         # accept rule, logged
+python scripts/eval/canary_check.py g1                                # incumbent on the 8 canary
+python scripts/eval/status.py --md results/eval_status.md             # tables below
+```
+
+<!-- BASELINES -->
+
+## Results before Dec 17 (80 dev matches, old folds; 62,209 target strokes)
 
 | Model | Top-1 | 95% CI (by match) | Top-3 | NLL | ECE | Macro-F1 |
 |---|---|---|---|---|---|---|
@@ -353,7 +397,8 @@ minutes (16 states) to about an hour (32 states).
 
 ```
 rallychain/data.py        loader: dedupe, homography, shot names, pre-rally score, hitter/opponent
-rallychain/splits.py      locked test set + 5 CV folds (men's/women's and years balanced)
+rallychain/splits.py      match roles (test / canary / tune) + folds A and B on the 72 tuning matches
+rallychain/eval/          spec.json, scorers G1-G6, model registry, ledger, accept rule
 rallychain/tasks.py       next-shot targets on the dev matches
 rallychain/markov.py      order-1 and order-2 Markov chains
 rallychain/hmm.py         discrete HMM, batched Baum-Welch
@@ -363,7 +408,7 @@ rallychain/value.py       win-probability state table (hitter frame, contact poi
 
 rallychain/nn/seq.py      rally tensors: hitter-frame coords, history / contact / context fields
 rallychain/nn/models.py   A (transformer/GRU), C modules (player FiLM, match memory), B/B2 (stroke AE, VQ)
-splits/                   test_matches.csv (locked), matches.csv, cv_folds.csv
+splits/                   test_matches.csv (locked), canary_matches.csv, folds.csv, matches.csv, legacy/
 ```
 
 ## Review desk (mel's hands-on checks)
