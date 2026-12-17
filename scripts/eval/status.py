@@ -30,7 +30,7 @@ for goal, g in S["goals"].items():
     lines.append(f"\nIncumbent: **{inc}**. Accepted changes since last canary: "
                  f"{ledger.accepted_since_canary(goal)} / {S['accept_rule']['canary_every_accepts']}\n")
     models = list(dict.fromkeys(r["model"] for r in rows))
-    mets = [k for k in rows[0]["overall"] if isinstance(rows[0]["overall"][k], float)]
+    mets = list(dict.fromkeys(k for r in rows for k, v in r["overall"].items() if isinstance(v, float)))
     lines.append("| model | split | seeds | " + " | ".join(mets) + " | gates passed |")
     lines.append("|---" * (len(mets) + 4) + "|")
     for m in models:

@@ -52,7 +52,26 @@ python scripts/eval/canary_check.py g1                                # incumben
 python scripts/eval/status.py --md results/eval_status.md             # tables below
 ```
 
-<!-- BASELINES -->
+### Baselines on the new folds (Dec 17; 3 seeds; metrics averaged over seeds)
+
+| Goal | Model | Split | Primary | Top-1 | Top-3 | ECE | Landing median |
+|---|---|---|---|---|---|---|---|
+| G1 next shot | LightGBM at contact | A / B | NLL 1.321 / 1.323 | 47.9% / 47.5% | 86.4% / 86.3% | 2.5% / 3.0% | – |
+| G1 next shot | Transformer + match memory (C) | A / B | NLL 1.345 / 1.341 | 46.7% / 46.7% | 85.0% / 85.2% | 2.1% / 3.3% | 2.34 m |
+| G1 next shot | **Blend C + LightGBM (incumbent)** | A / B | **NLL 1.299 / 1.297** | 48.4% / 48.2% | 86.6% / 86.6% | 1.0% / 1.6% | 2.34 m |
+| G2 win prob. | Value LightGBM (incumbent) | A / B | log loss 0.6894 / 0.6896 | AUC 0.547 / 0.547 | | 0.3% / 0.3% | |
+
+* The blend beat LightGBM under the accept rule: NLL gain 0.023 ± 0.003 (SE) on split A, all 5 folds;
+  0.026 ± 0.002 on split B. It is the logged G1 incumbent.
+* Per-seed metrics are averaged here. The Dec 14 numbers averaged the predictions of 3 seeds (a seed
+  ensemble), which is a different, larger model; that is one reason C alone scores lower than before.
+* Landing median = distance from the expected landing point under the full prediction. The Dec 14
+  1.50 m figure assumed the true shot type was known.
+* Canary check (fit on all 72, scored on the 8 canary): LightGBM NLL 1.337 vs CV 1.321; value model
+  log loss 0.6874 vs 0.6894. Both ok. The blend's canary check is not due yet (1 of 10 accepts).
+* G1 gates passed by the blend: ECE and 5/5 folds vs LightGBM. Not yet: top-1 ≥ 50%, top-3 ≥ 88%,
+  NLL ≤ 1.27, landing ≤ 1.40 m. G2: ECE passes; AUC ≥ 0.56 does not; DR gain not measured yet.
+
 
 ## Results before Dec 17 (80 dev matches, old folds; 62,209 target strokes)
 
