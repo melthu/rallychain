@@ -210,3 +210,62 @@ rallychain/nn/seq.py      rally tensors: hitter-frame coords, history / contact 
 rallychain/nn/models.py   A (transformer/GRU), C modules (player FiLM, match memory), B/B2 (stroke AE, VQ)
 splits/                   test_matches.csv (locked), matches.csv, cv_folds.csv
 ```
+
+## Review desk (mel's hands-on checks)
+
+One page for every human-judged check in the success spec (board section 12, orange rows):
+G1 next-shot plausibility, G2 best-shot advice, G3 spot-the-fake, G4 player profiles,
+G5 tailored vs shared (blind A/B), G6 video overlays.
+
+Live page: https://claude.ai/artifact/NEMhpS4815xGojGe6AZH2F (artifact `abed570b-0965-462c-8a77-84ae01e2c7f8`).
+Answers are saved in the artifact's database, collection `answers`, one document per item
+(`<batch>__<item>`: answer, note, flags, revealed, at). Only the owner can write.
+
+### Files
+
+```
+review/index.html            the page (no build step)
+review/batches/index.json    list of batches the page offers: [{id, file, title, check, n, done?}]
+review/batches/<id>.json     one batch (schema below)
+review/keys/<id>.json        truth for blind batches (G3); never uploaded to the page
+scripts/review/predict_fold.py   out-of-fold predictions of the current best next-shot model for one CV fold
+scripts/review/make_g1_batch.py  pick N moments from those predictions -> a G1 batch
+scripts/review/score.py          pass rates (Wilson 95% CI) from the exported answers
+scripts/review/pick_canary.py    the 8 canary matches (splits/canary_matches.csv)
+```
+
+### Make and load a new batch (hillclimbing)
+
+```bash
+python scripts/review/predict_fold.py --fold 0 --out results/review/fold0.npz   # ~15 min on 4 CPU threads
+python scripts/review/make_g1_batch.py results/review/fold0.npz --n 40 --out review/batches/g1-<date>.json
+# add it to review/batches/index.json (newest first), then republish the artifact with
+# publish_files (patch mode): index.json + the new batch file. Old batches and answers stay.
+```
+
+Scoring: export the `answers` collection (Claude: `db_list` with `as_file`) and run
+`python scripts/review/score.py <file>`.
+
+### Batch schema
+
+```
+{id, check: "G1".."G6", kind: "topk"|"ab"|"realfake"|"card"|"video", title, question, help?,
+ note_hint?, answers: [{v, label, key?, tone?: "yes"|"no"|"mid"}],
+ pass_rule: {answer, at_least | at_most} | {blind: true},  reveal?: false,
+ model, source, created, items: [...]}
+```
+
+Item fields by kind (court units: x 25..325, y 150..810, net y 480, ~2 cm per unit, turned so the
+player about to hit is on the bottom half; a rotation, not a mirror):
+
+* `topk` (G1, G2): `title, hitter, opponent, set, rally, score:[hitter, opp], stroke,
+  strokes:[{n, type, by, me, hit:[x,y], land:[x,y]}], now:{me, opp, contact, height},
+  preds:[{type, p, value?, label?, land:[{w, mu:[x,y], sd:[sx,sy]}]}], truth?:{type, rank, p, land},
+  video?:{url, rally_start, hit, approx}`. G2 puts the advised shot(s) in `preds` with `value`.
+* `ab` (G5): as topk, with `A:{preds}` and `B:{preds}` instead of `preds`. Shuffle which side is tailored and keep the key in `review/keys/`.
+* `realfake` (G3): `title, strokes, end?` (whole rally; the page animates it). Truth only in `review/keys/`.
+* `card` (G4): `title, image? (a file shipped with the artifact), stats:[{label, value}], text`.
+* `video` (G6): `title, src (an .mp4 shipped with the artifact), start`.
+
+Rules: dev matches only; never the 14 locked test matches or the 8 canary matches
+(`make_g1_batch.py` skips the canary list by default).
