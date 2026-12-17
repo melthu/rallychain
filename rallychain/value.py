@@ -30,8 +30,9 @@ UNIT_M = 6.7 / 330.0  # half-court length 6.70 m over 330 court units
 POINTS = ["hit", "landing", "player_location", "opponent_location"]
 
 
-def load_value_table() -> pd.DataFrame:
-    d = dev_strokes()  # dev matches only; the locked test set is filtered inside
+def load_value_table(d: pd.DataFrame | None = None) -> pd.DataFrame:
+    """d: a stroke table with a fold column (default: dev_strokes(), the 72 tuning matches)."""
+    d = dev_strokes() if d is None else d
     d = d[d.groupby("rally_id").getpoint_player.transform("last").notna()].copy()
     win_by = d.groupby("rally_id").getpoint_player.transform("last")
     d["win"] = (d.player == win_by).astype(int)  # this stroke's hitter wins the rally

@@ -17,7 +17,7 @@ QUOTA = [  # (years, womens, n) ~ proportional to the 80: men 2018-20 20, men 20
     (("2021",), True, 1), (("2022",), True, 2)]
 REVIEW_FOLD = 0
 
-f = pd.read_csv("splits/cv_folds.csv"); f["year"] = f.date.str[:4]
+f = pd.read_csv("splits/legacy/cv_folds_80.csv"); f["year"] = f.date.str[:4]
 vids = video_urls(dev_strokes())
 f["video"] = f.match.isin(vids)
 pool = f[(f.fold != REVIEW_FOLD) & f.video]

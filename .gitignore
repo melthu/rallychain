@@ -43,3 +43,6 @@ analysis/playstyles/out/
 results/value/*.pkl
 video/results/*.pkl
 results/review/
+
+# Eval harness out-of-fold predictions (regenerate with scripts/eval/run.py)
+results/oof/eval/

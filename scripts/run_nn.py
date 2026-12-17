@@ -24,7 +24,7 @@ from rallychain.nn.models import LatentNet, NextShotNet, StrokeAE  # noqa: E402
 from rallychain.nn.seq import SX, SY, build_rallies, collate  # noqa: E402
 from rallychain.tasks import dev_strokes  # noqa: E402
 
-CACHE = "/tmp/rallychain_rallies.pkl"
+CACHE = f"/tmp/rallychain_rallies_{os.environ.get('RALLYCHAIN_SPLIT', 'A').upper()}.pkl"  # folds are baked in
 BASE = dict(arch="A", drop=0.3, p_mask=0.2)  # chosen on folds 0-1 (see logs/tune*.log)
 CONFIGS = {
     # first pass (dropout 0.1)

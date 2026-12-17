@@ -66,7 +66,21 @@ def _to_court(df: pd.DataFrame, H: np.ndarray | None) -> None:
         df[f"{p}_cx"], df[f"{p}_cy"] = q[0] / q[2], q[1] / q[2]
 
 
-def load_strokes(root: str = DATA_ROOT) -> pd.DataFrame:
+TEST_UNLOCK = "RALLYCHAIN_UNLOCK_TEST"  # set to "final-test-run" only for the one final test run
+
+
+def _locked_test() -> set[str]:
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return set(pd.read_csv(os.path.join(here, "splits", "test_matches.csv")).match)
+
+
+def load_strokes(root: str = DATA_ROOT, include_test: bool = False) -> pd.DataFrame:
+    """All strokes of the 80 dev matches. The 14 locked test matches are skipped before their
+    files are read; include_test=True only works with $RALLYCHAIN_UNLOCK_TEST=final-test-run."""
+    if include_test:
+        assert os.environ.get(TEST_UNLOCK) == "final-test-run", \
+            "the test set is locked (mel, 2026-12-11): only the final test run may load it"
+    locked = set() if include_test else _locked_test()
     frames, seen = [], set()
     for src, rel in SOURCES.items():
         d = os.path.join(root, rel)
@@ -78,6 +92,8 @@ def load_strokes(root: str = DATA_ROOT) -> pd.DataFrame:
             if key in seen:
                 continue
             seen.add(key)
+            if key in locked:
+                continue
             for f in sorted(glob.glob(f"{d}/{r.video}/set*.csv")):
                 df = pd.read_csv(f)
                 if df.empty:
@@ -89,6 +105,8 @@ def load_strokes(root: str = DATA_ROOT) -> pd.DataFrame:
                 _to_court(df, hom.get(r.video))
                 frames.append(df)
     d = pd.concat(frames, ignore_index=True)
+    if not include_test:
+        assert not set(d.match) & locked
     d = d.sort_values(["match", "set", "rally", "ball_round"]).reset_index(drop=True)
     d["ball_round"] = d["ball_round"].astype(int)
 
