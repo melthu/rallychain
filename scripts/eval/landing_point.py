@@ -24,7 +24,7 @@ from rallychain.eval import ledger  # noqa: E402
 from rallychain.eval.scorers import check_gates, score_g1  # noqa: E402
 from run import oof_path  # noqa: E402
 
-GRID = [1.6, 1.8, 2.0, 2.2]
+GRID = [1.9, 2.0, 2.1]
 
 
 def main():
@@ -43,7 +43,7 @@ def main():
             E = {}
             for r in GRID:
                 e = np.full(len(y), np.nan)
-                b, _ = L.max_coverage(P[k], mix[k], r_m=r, S=384, n_cand=32, rng=np.random.default_rng(seed))
+                b, _ = L.max_coverage(P[k], mix[k], r_m=r, S=1024, n_cand=64, rng=np.random.default_rng(seed))
                 e[k] = L.err_m(b, lt[k]); E[r] = e
                 print(split, seed, "r", r, round(float(np.nanmedian(e)), 3), flush=True)
             err = np.full(len(y), np.nan); rs = []
