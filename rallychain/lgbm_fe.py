@@ -129,6 +129,55 @@ def memory_block(d, alpha=5.0):
     return X
 
 
+def memory2_block(d, alpha=5.0, recent=8):
+    """Extra match memory: reply mix to the exact previous type (18-way, smoothed toward the
+    hitter's overall mix), the same mix over only the last `recent` rallies, and the opponent's
+    overall mix. Earlier rallies only."""
+    tgt = (d.y < N_TYPES).to_numpy()
+    y = d.y.to_numpy()
+    prev = d.groupby("rally_id", sort=False).y.shift(1).fillna(-1).astype(int).to_numpy()
+    hit = d.hitter.to_numpy()
+    rep = np.full((len(d), N_TYPES), np.nan)
+    rec = np.full((len(d), N_TYPES), np.nan)
+    opp = np.full((len(d), N_TYPES), np.nan)
+    oppn = d.opponent.to_numpy()
+    for m, idx in d.groupby("match", sort=False).indices.items():
+        rid = d.rally_id.to_numpy()[idx]
+        bounds = np.flatnonzero(np.r_[True, rid[1:] != rid[:-1]])
+        own, rp, hist = {}, {}, []  # hist: per rally list of (hitter, y)
+        for bi, s0 in enumerate(bounds):
+            e = bounds[bi + 1] if bi + 1 < len(bounds) else len(idx)
+            rows = idx[s0:e]
+            rc = {}
+            for hh, yy in [t for r_ in hist[-recent:] for t in r_]:
+                rc.setdefault(hh, np.zeros(N_TYPES))[yy] += 1
+            for r in rows:
+                h = hit[r]
+                base = own.get(h, np.zeros(N_TYPES))
+                pri = (base + 1.0) / (base.sum() + N_TYPES)
+                if prev[r] >= 0:
+                    c = rp.get((h, prev[r]), np.zeros(N_TYPES))
+                    rep[r] = (c + alpha * pri) / (c.sum() + alpha)
+                c = rc.get(h, np.zeros(N_TYPES))
+                rec[r] = (c + alpha * pri) / (c.sum() + alpha)
+                o = own.get(oppn[r], np.zeros(N_TYPES))
+                opp[r] = (o + 1.0) / (o.sum() + N_TYPES)
+            cur = []
+            for r in rows:
+                if tgt[r]:
+                    own.setdefault(hit[r], np.zeros(N_TYPES))[y[r]] += 1
+                    if prev[r] >= 0:
+                        rp.setdefault((hit[r], prev[r]), np.zeros(N_TYPES))[y[r]] += 1
+                    cur.append((hit[r], y[r]))
+            hist.append(cur)
+    X = pd.DataFrame(index=d.index)
+    for t in range(2, N_TYPES):
+        X[f"mem2_rep_t{t}"] = rep[:, t]
+        X[f"mem2_rec_t{t}"] = rec[:, t]
+        X[f"mem2_opp_t{t}"] = opp[:, t]
+    return X
+
+
 def tempo_block(d, g):
     X = pd.DataFrame(index=d.index)
     med = d.groupby("match").frame_num.transform(lambda s: s.diff().clip(1, 200).median())
@@ -150,6 +199,44 @@ def build_fe(d: pd.DataFrame, blocks=("frame",), base="contact", n_lags=3) -> pd
         parts.append(rally_block(d, g))
     if "memory" in blocks:
         parts.append(memory_block(d))
+    if "memory2" in blocks:
+        parts.append(memory2_block(d))
     if "tempo" in blocks:
         parts.append(tempo_block(d, g))
     return pd.concat(parts, axis=1)
+
+
+def nn_extra(d: pd.DataFrame, blocks=("rally", "memory", "tempo")) -> pd.DataFrame:
+    """The engineered blocks as scaled per-stroke inputs for the neural models (NaN = missing)."""
+    g = d.groupby("rally_id", sort=False)
+    parts = []
+    if "rally" in blocks:
+        parts.append(rally_block(d, g) / 5.0)
+    if "memory" in blocks:
+        m = memory_block(d)
+        m["mem_n"] = np.log1p(m.mem_n) / 6.0
+        parts.append(m)
+    if "memory2" in blocks:
+        parts.append(memory2_block(d))
+    if "tempo" in blocks:
+        parts.append(tempo_block(d, g).clip(0, 4) / 2.0)
+    return pd.concat(parts, axis=1).astype(float)
+
+
+def player_block(d: pd.DataFrame, train_matches, tau=200.0) -> pd.DataFrame:
+    """Shrunk player effect (HITinnes-style): the hitter's type mix over OTHER training matches,
+    shrunk toward the training mix with weight n / (n + tau). A training row never sees its own
+    match; a test row sees all training matches. Must be rebuilt per fold."""
+    t = d[d.is_target & d.match.isin(train_matches)]
+    C = pd.crosstab([t.hitter, t.match], t.y).reindex(columns=range(N_TYPES), fill_value=0)
+    tot = C.groupby(level=0).sum()
+    glob = tot.sum().to_numpy(float); glob = glob / glob.sum()
+    H = tot.reindex(d.hitter).to_numpy(float)
+    H = np.nan_to_num(H)
+    own = C.reindex(pd.MultiIndex.from_arrays([d.hitter, d.match])).to_numpy(float)
+    H = H - np.nan_to_num(own)
+    n = H.sum(1, keepdims=True)
+    mix = (H + tau * glob) / (n + tau)
+    X = pd.DataFrame(mix[:, 2:], index=d.index, columns=[f"pl_t{k}" for k in range(2, N_TYPES)])
+    X["pl_n"] = np.log1p(n[:, 0])
+    return X

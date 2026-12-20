@@ -69,17 +69,24 @@ def _nn(config):
         import run_nn  # noqa: E402
         from rallychain.nn.seq import build_rallies
         torch.set_num_threads(threads)
-        key = (id(d), len(d))
+        cfg = dict(run_nn.CONFIGS[config])
+        key = (id(d), len(d), cfg.get("extra"))
         if key not in _NN_CACHE:
             _NN_CACHE.clear()
-            rs = build_rallies(d)
+            extra = None
+            if cfg.get("extra"):
+                from rallychain.lgbm_fe import nn_extra
+                extra = nn_extra(d, cfg["extra"])
+            rs = build_rallies(d, extra)
             mids = {}
             for r in rs:
                 if r.match not in mids:
                     mids[r.match] = (len(mids), sorted(set(r.hitter) | set(r.opponent))[0])
             _NN_CACHE[key] = (rs, mids)
         rs, mids = _NN_CACHE[key]
-        g, *_ = run_nn.run_fold(run_nn.CONFIGS[config], rs, test_fold, seed, mids)
+        cfg.pop("extra", None)
+        cfg["n_ctx"] = rs[0].ctx.shape[1]
+        g, *_ = run_nn.run_fold(cfg, rs, test_fold, seed, mids)
         lk = ~np.isnan(g["land_true"][:, 0])
         err = np.full(len(g["y"]), np.nan)
         err[lk] = run_nn.land_err(g["land_mean"][lk], g["land_true"][lk]) / 100.0
@@ -110,14 +117,14 @@ Model("value_lgbm", "g2", _value_lgbm, complexity=1,
 _FE_CACHE: dict = {}
 
 
-def _lgbm_fe(blocks, params=None, n_lags=3):
+def _lgbm_fe(blocks, params=None, n_lags=3, player=0):
     """LightGBM on contact fields + engineered blocks (rallychain/lgbm_fe.py)."""
     def fn(d, test_fold, seed, threads):
         import lightgbm as lgb
         from rallychain.data import N_TYPES
         from rallychain.lgbm_features import PARAMS, REG
         from rallychain.lgbm_fe import build_fe
-        prm = dict(PARAMS, **REG, **(params or {}), seed=seed, num_threads=threads)
+        prm = {**PARAMS, **REG, **(params or {}), "seed": seed, "num_threads": threads}
         key = (id(d), len(d), tuple(blocks), n_lags)
         if key not in _FE_CACHE:
             _FE_CACHE.clear()
@@ -126,6 +133,9 @@ def _lgbm_fe(blocks, params=None, n_lags=3):
         X = _FE_CACHE[key].loc[tgt.index]
         y, fold, matches = tgt.y.to_numpy(), tgt.fold.to_numpy(), tgt.match.to_numpy()
         tr, te = fold != test_fold, fold == test_fold
+        if player:  # fold-dependent: built from this fold's training matches only
+            from rallychain.lgbm_fe import player_block
+            X = pd.concat([X, player_block(d, set(matches[tr]), tau=player).loc[tgt.index]], axis=1)
         es = np.isin(matches, list(_inner_es(matches[tr], test_fold))) & tr
         fit = tr & ~es
         b = lgb.train(prm, lgb.Dataset(X[fit], y[fit]), 4000, valid_sets=[lgb.Dataset(X[es], y[es])],
@@ -340,3 +350,32 @@ Model("value_ens_lrvlite", "g2", _value_ens(use_lr=True, lr_C=0.001,
 Model("value_ens_lrvmem3", "g2", _value_ens(use_lr=True, lr_C=0.001,
                                            lr_blocks=("frame", "rally", "tempo", "stretch", "vmem")),
       complexity=2.8, note="value_ens_lr001 with full vmem in the logistic member, equal 1/3 weights")
+Model("lgbm_fe4_mem2", "g1", _lgbm_fe(_FE3 + ("memory2",)), complexity=1.4,
+      note="lgbm_fe_frame+rally+memory + memory2 (reply mix by exact prev type, recent-8 mix, opponent mix)")
+Model("lgbm_fe5", "g1", _lgbm_fe(_FE3 + ("memory2", "tempo")), complexity=1.5,
+      note="lgbm_fe_frame+rally+memory + memory2 + tempo (tempo allowed by mel Dec 20)")
+Model("nn_C_memory_x", "g1", _nn("C_memory_x"), complexity=3.3,
+      note="C memory transformer + rally counts, match-memory mix, tempo as per-stroke inputs")
+Model("nn_A_x", "g1", _nn("A_x"), complexity=2.3,
+      note="A transformer (no memory module) + rally counts, match-memory mix, tempo inputs")
+_FE5 = _FE3 + ("memory2", "tempo")
+Model("lgbm_fe5_pl200", "g1", _lgbm_fe(_FE5, player=200), complexity=1.6,
+      note="lgbm_fe5 + shrunk player effect (type mix over other training matches, tau 200)")
+Model("lgbm_fe5_pl50", "g1", _lgbm_fe(_FE5, player=50), complexity=1.6,
+      note="lgbm_fe5 + shrunk player effect, tau 50")
+Model("nn_C_memory_xs", "g1", _nn("C_memory_xs"), complexity=3.4,
+      note="C memory transformer + rally/memory/memory2/tempo inputs in ctx AND a skip MLP straight to the output state")
+Model("nn_C_memory_xs_loop", "g1", _nn("C_memory_xs_loop"), complexity=3.2,
+      note="nn_C_memory_xs with one shared transformer layer looped 3 times (literature review)")
+Model("lgbm_fe5_lr015", "g1", _lgbm_fe(_FE5, params=dict(learning_rate=0.015)), complexity=1.5,
+      note="lgbm_fe5, learning rate 0.015")
+Model("lgbm_fe5_leaves7", "g1", _lgbm_fe(_FE5, params=dict(num_leaves=7, min_data_in_leaf=150)), complexity=1.5,
+      note="lgbm_fe5, num_leaves 7, min_data_in_leaf 150")
+Model("lgbm_fe5_ff6", "g1", _lgbm_fe(_FE5, params=dict(feature_fraction=0.6, lambda_l2=10.0)), complexity=1.5,
+      note="lgbm_fe5, feature_fraction 0.6, lambda_l2 10")
+Model("lgbm_fe5_lags2", "g1", _lgbm_fe(_FE5, n_lags=2), complexity=1.45,
+      note="lgbm_fe5 with 2 lags (literature: history saturates)")
+Model("lgbm_fe5_ff5", "g1", _lgbm_fe(_FE5, params=dict(feature_fraction=0.5)), complexity=1.5,
+      note="lgbm_fe5, feature_fraction 0.5")
+Model("lgbm_fe5_tuned", "g1", _lgbm_fe(_FE5, params=dict(learning_rate=0.015, feature_fraction=0.6, lambda_l2=10.0), n_lags=2),
+      complexity=1.45, note="lgbm_fe5 with 2 lags, learning rate 0.015, feature_fraction 0.6, lambda_l2 10")

@@ -1,168 +1,182 @@
-# RallyChain: Shot Prediction and Strategy for Elite Badminton from Match Video
+# RallyChain: Shot prediction and strategy analysis for badminton from match video
 
-*Working draft, updated December 20, 2026. All numbers come from development data. The locked test
-set hasn't been scored.*
+*Working draft, December 20, 2026. All results are on development data. The test set is unscored.*
 
 ## Abstract
 
-We study shot-level modelling of elite singles badminton, with the long-term aim of a system that
-reads a broadcast match video and predicts, evaluates and explains the shots played. The system has
-two halves: a *perception* stage that maps video to structured stroke records (hitter, contact time,
-shot type, contact and landing points) and a 3D reconstruction of the rally, and a set of *game
-models* that work on those records. These models predict the next shot, estimate each stroke's
-contribution to winning the rally, derive shot policies, characterise player styles, and adapt to an
-individual player. We train and evaluate on ShuttleSet and ShuttleSet22 (94 international matches,
-about 82k strokes). We use a fixed protocol: 14 matches locked as a final test set, 8 canary
-matches, and 5-fold match-level cross-validation on the remaining 72, replicated on two shuffles,
-with a paired accept rule for every change. On next-shot type prediction (18 classes), a blend of a
-match-memory transformer and gradient-boosted trees reaches a negative log-likelihood (NLL) of 1.299 and 48.4% top-1
-accuracy, against 1.321 and 47.9% for the strongest tree baseline. In an ongoing hillclimb,
-engineered features bring NLL to 1.269 (49.5% top-1). Rally-outcome prediction is much harder: a
-calibrated win-probability model reaches only AUC 0.556, and most of the signal sits in the last
-two strokes of a rally. A perception prototype recovers court geometry, the shuttle track and hits
-from broadcast footage, and assigns shot types from geometry with 77.8% top-1 accuracy given true
-hits.
+We model elite singles badminton at the level of individual shots. The target system reads broadcast
+video, extracts stroke records, and predicts and values shots. Data are ShuttleSet and ShuttleSet22:
+94 matches and about 82k strokes. Fourteen matches are locked for a single final test. On 72 tuning
+matches with 5-fold match-level cross-validation, LightGBM with engineered rally, match-memory and
+tempo features predicts the next shot type (18 classes) with NLL 1.246 and 50.4% top-1 accuracy,
+against 1.321 and 47.9% for raw fields. Rally
+outcome is hard to predict: win-probability AUC is 0.556. A perception prototype classifies shot type
+from geometry with 77.8% top-1 accuracy.
 
-## 1. Introduction
-
-Coaches and players study opponents shot by shot, but labelled shot data is expensive to produce and
-exists for only a few matches. RallyChain asks how much of a top player's decision-making can be
-predicted and valued from the rally so far, and whether this can be done directly from video. We
-pursue six goals:
+## 1. Goals
 
 | # | Goal | Question |
 |---|---|---|
-| 1 | Next shot | Given the rally so far, what type of shot comes next, and where does it land? |
-| 2 | Best shot | Which shot maximises the hitter's probability of winning the rally? |
-| 3 | Shot policies | Which plan over a whole rally performs best, as tested in a rally simulator? |
-| 4 | Playstyles | How do the playing styles of top tour players differ, and are those differences stable? |
-| 5 | Tailoring | Can goals 1 to 3 adapt to one specific player from few matches? We use a shared model with a shrunk per-player component. |
-| 6 | Perception | Can broadcast video be turned into stroke records and a 3D rally reconstruction? |
+| 1 | Next shot | What shot comes next, and where does it land? |
+| 2 | Best shot | Which shot maximises P(win rally)? |
+| 3 | Shot policies | Which rally-level plan performs best in simulation? |
+| 4 | Playstyles | How do top players' styles differ, and are they stable? |
+| 5 | Tailoring | Can goals 1–3 adapt to one player from few matches? |
+| 6 | Perception | Can video be converted to stroke records and a 3D rally? |
 
 ## 2. Data
 
-ShuttleSet (2018–2021) and ShuttleSet22 together contain 94 elite singles matches, about 82k strokes
-after removing duplicates. All 18 annotated shot types are kept, and direction is derived from
-court coordinates. Court positions are mapped to metric court space with the per-match homography.
-Fields that reveal the target stroke were removed after an audit (Appendix B). For example, the
-target stroke's own backhand flag raises accuracy by 0.5 points, which looks like a real gain.
+ShuttleSet (2018–2021) and ShuttleSet22: 94 elite singles matches, about 82k strokes after
+deduplication. All 18 shot types are kept. Coordinates are mapped to court space by per-match
+homography. Fields that leak the target are removed (Appendix B).
 
 ## 3. System
 
 ```
- match video ──► perception ──► stroke records + 3D rally ──► game models
- (broadcast)     court, shuttle,   hitter, contact time,         1 next shot
-                 players, hits     shot type, contact and        2 best shot (win probability)
-                                   landing points  (x̂)           3 shot policies
-                                       ▲                         4 playstyles
-            ShuttleSet labels ─────────┘ gold records (x)        5 tailoring
+ video ──► perception ──► stroke records x̂ / 3D rally ──► game models (goals 1–5)
+                               ▲
+          ShuttleSet labels x ─┘
 ```
 
-Game models are trained on gold records x from ShuttleSet. Perception produces estimated records x̂
-from video. The loss in game-model quality between x̂ and x is tracked as a guardrail, not used as a
-training target.
+Game models train on ShuttleSet labels x. Perception produces x̂ from video. The gap between game-model scores on x̂
+and on x is tracked as a guardrail.
 
-**Next shot.** Every stroke is expressed in its hitter's frame of reference, so the hitter is always
-on the bottom half of the court (a 180° rotation, not a mirror). Inputs are the previous strokes and
-the at-contact state: both players' positions and the hit height at the moment of contact. Models
-are (i) LightGBM on lagged raw fields; (ii) a causal transformer with cross-attention to a memory of
-earlier rallies in the same match; and (iii) their blend. They output an 18-way softmax plus a
-3-component Gaussian landing distribution for each type (Appendices B and C).
+* **Next shot.** Inputs are the previous strokes and the state at contact, in the hitter's frame.
+  Outputs are an 18-way softmax and a Gaussian-mixture landing point per type (Appendices B–C).
+* **Best shot.** V(s) = P(hitter wins rally | s). Q = P(winner) + P(in)·(1 − E[V(s′)]). Policies
+  are evaluated with doubly-robust off-policy estimators (Appendix D).
 
-**Best shot.** V(s) is the probability that the hitter wins the rally from the state s. A shot's
-value is Q = P(winner) + P(in)·(1 − E[V(s′)]). Policies are evaluated off-policy with doubly-robust
-estimators (Appendix D).
+## 4. Evaluation
 
-## 4. Evaluation protocol
-
-The full contract (inputs, ground truth, metric, gate and matches for every model) is maintained on
-the eval board: https://claude.ai/artifact/YJQfnW9dbtnALT8Ts1BtBs.
+### 4.1 Splits
 
 ```
- 94 matches ─┬─ 14 test    locked; the loader skips them; scored once, at the very end
-             ├─  8 canary  outside CV; checked after every 10 accepted changes
-             └─ 72 tuning  5 folds by match, stratified by tour × year; two shuffles:
-                           split A (reported numbers) and split B (must agree)
+ 94 matches ─┬─ 14 test    locked; scored once, at the end (13 have video)
+             ├─  8 canary  outside CV; checked every 10 accepted changes
+             └─ 72 tuning  5 folds by match; split A (reported), split B (confirmation)
 ```
 
-A change is accepted only if its paired per-fold gain in the goal's primary metric (each side
-averaged over 3 seeds) is more than 2 SE and positive on at least 4 of 5 folds on split A, and more
-than 1 SE on split B. Settings, gates and the run ledger are in `rallychain/eval/spec.json` and
-`results/ledger.jsonl` (Appendix A).
+### 4.2 Notation
+
+| Symbol | Meaning |
+|---|---|
+| h(t) | Strokes 1..t with all fields; the contact state of t+1 (both players' positions, hit height); score, set, earlier rallies |
+| a | A shot: type (one of 18) and landing point xy |
+| o | Outcome of a shot: in, net, out or winner |
+| s, s′ | State with a player about to hit; state after a lands |
+| V(s) | P(the player about to hit wins the rally) |
+| x, x̂ | ShuttleSet labels; stroke records produced by perception from video |
+| DR | Doubly robust off-policy estimate from real rallies |
+
+### 4.3 Models, metrics and gates
+
+Each model has one climbed metric and a set of gates. Values in brackets are the current best.
+Entries marked * are proposed and not yet confirmed.
+
+| Model | Output | Ground truth | Climbed metric | Gates | Human check |
+|---|---|---|---|---|---|
+| Perception | x̂ and 3D rally from video | x on the same rallies | Stroke F1 (hit time ±3 frames, hitter, type); median landing error must not worsen | ≥ 95% of rallies found; F1 gate after first baseline*; 3D physics checks | 3D replay looks right |
+| 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.246), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
+| 2 Best shot | V(s); Q(s,a) = P(winner) + P(in)·(1 − E[V(s′)]); a* = argmax Q over options with ≥ 5% support | Rally winner (V); DR estimate (a*) | Log loss of V (0.689) | V: AUC ≥ 0.56, ECE ≤ 2%; a*: DR gain ≥ 2 pts, 95% CI > 0 | Advice sound ≥ 70% |
+| 3 Policy | π(a \| s), kept close to professional play | DR estimate; simulated vs real rallies | DR win-rate gain at fixed closeness to pro play* | Simulated stats within 2 pts of real; real-vs-sim AUC ≤ 0.60; gain ≥ 3 pts | Fake spotted ≤ 60% |
+| 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches (features residualised on gender, year, dataset) | Re-identification top-5 of 28 | ≥ 60% (chance 18%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
+| 5 Tailored | Models 1–3 with a shrunk per-player adapter | Player's held-out matches | NLL gain vs shared model | Gain > 0 for ≥ 80% of players with ≥ 5 matches; none worse by > 0.01 | Blind A/B |
+| Video gap | NLL(x̂) − NLL(x) for a fixed small model | Real outcomes on every labelled stroke | Not climbed (guardrail) | Next-shot top-1 within 2 pts of x | — |
+
+### 4.4 Rules
+
+* A change is accepted if its paired per-fold gain exceeds 2 SE and holds on ≥ 4 of 5 folds on
+  split A, and exceeds 1 SE on split B. Each gain is averaged over 3 seeds. Gates change only with
+  mel's approval.
+* All scores are out-of-fold. x̂ for a match comes only from a perception model not trained on it.
+* Video scores use every labelled stroke as a target. A missed rally counts as wrong.
+* Best shot, policy and the 3D rally lack direct ground truth, so human checks weigh more there.
+* Final run: retrain on all 80 development matches and score once on the 14 test matches, on x and x̂.
+* Configuration: `rallychain/eval/spec.json`. Run log: `results/ledger.jsonl` (Appendix A).
 
 ## 5. Results
 
-All results are on the 72 tuning matches, split A, averaged over 3 seeds. Split B agrees within 0.004
-NLL.
+The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agrees within 0.006 NLL.
 
-**Table 1. Next-shot type prediction (18 classes).**
+**Table 1. Next shot (18 classes).**
 
 | Model | NLL ↓ | Top-1 | Top-3 | ECE |
 |---|---|---|---|---|
-| LightGBM, at-contact raw fields | 1.321 | 47.9% | 86.4% | 2.5% |
+| LightGBM, raw fields at contact | 1.321 | 47.9% | 86.4% | 2.5% |
 | Transformer + match memory | 1.345 | 46.7% | 85.0% | 2.1% |
-| Blend of both (incumbent on main) | 1.299 | 48.4% | 86.6% | 1.0% |
-| LightGBM + hitter-frame, rally and match-memory features (PR #8, in progress) | 1.269 | 49.5% | 87.6% | 1.8% |
+| Blend of the two above | 1.299 | 48.4% | 86.6% | 1.0% |
+| LightGBM + hitter frame, rally, match memory | 1.269 | 49.5% | 87.6% | 1.8% |
+| + second memory block, tempo (incumbent) | 1.246 | 50.4% | 88.3% | 1.5% |
 | *Gate* | ≤ 1.27 | ≥ 50% | ≥ 88% | ≤ 2% |
 
-**Table 2. Rally win probability V.**
+**Table 2. Rally win probability.**
 
-| Model | Log loss ↓ | AUC | AUC ≥ 2 strokes from the end | ECE |
-|---|---|---|---|---|
-| LightGBM | 0.6894 | 0.547 | 0.531 | 0.3% |
-| Trees (4-class ends-now/wins + hazard split) + regularised logistic regression (PR #11, incumbent) | 0.6879 | 0.556 | 0.537 | 0.2% |
-| *Gate* | | ≥ 0.56 | | ≤ 2% |
+| Model | Log loss ↓ | AUC | ECE |
+|---|---|---|---|
+| LightGBM | 0.689 | 0.547 | 0.3% |
+| Trees (ends-now/wins + hazard split) + regularised logistic regression (incumbent) | 0.688 | 0.556 | 0.2% |
+| *Gate* | | ≥ 0.56 | ≤ 2% |
 
-**Other goals.** For playstyles (goal 4), a first pass over 27 players with 900+ shots finds four
-style families. Shot-choice measures are stable across matches (split-half r = 0.6–0.8), while
-winner and error rates are less stable (r ≈ 0.5). For perception (goal 6), the prototype tracks the
-shuttle with precision 0.90 and recall 0.85 within 10 px on a labelled clip. Shot type from geometry
-reaches 77.8% top-1 (74.9% with video-like noise). Hit detection was tuned on a single rally, so it
-is not yet a reliable estimate. Goals 3 and 5 have scorers but no models yet.
+**Other goals.**
 
-## 6. Discussion and next steps
+* **Playstyles:** 27 players fall into 4 style families (Appendix F). Table 3 scores the profiles
+  on the 72 tuning matches: 28 players with ≥ 2 matches, 100 random match halves.
 
-* **Next shot** is close to its NLL gate. Most of the remaining gain appears to come from
-  match-level context, meaning what the players did earlier in the match.
-* **Rally outcome** is close to a coin flip until the last two strokes. Better win-probability
-  estimates probably need information that records lack, such as shuttle speed and height from video.
-  Best-shot claims are therefore preliminary.
-* **Perception** is the main dependency for the end goal. Its first steps are a learned hit detector
-  trained on ShuttleSet frame labels, and scoring stroke F1 on the dev matches that have video.
+**Table 3. Playstyle profiles (re-identification from half of a player's matches).**
+
+| Profile | Re-ID top-5 | Split-half r | ARI |
+|---|---|---|---|
+| Gender, year and dataset only (control, no play) | 68.3% | 0.72 | 0.61 |
+| 11 shot-choice and outcome measures (incumbent) | 56.7% | 0.27 | 0.05 |
+| + tempo and court position, learned feature weights | 61.6% | 0.29 | 0.16 |
+| *Gate* | ≥ 60% | ≥ 0.6 | ≥ 0.6 |
+
+  The control row uses the raw protocol and passes two gates without any play data, so every other
+  row is residualised on those three facts. The best candidate gains 4.8 ± 3.6 points (7.1 ± 4.1
+  with tournament-disjoint halves), below the 2 SE accept rule; the incumbent stands.
+* **Perception:** shuttle tracking reaches precision 0.90 and recall 0.85 within 10 px. Shot type
+  from geometry reaches 77.8% top-1 given true hits.
+* **Policies and tailoring:** scorers exist, but there are no models yet.
+
+## 6. Discussion
+
+* Playstyle gates are not met. Most players have 2–4 tuning matches, so a half-profile often rests on
+  one match, and opponent and match conditions dominate it. Shot labels and shuttle speeds also
+  correlate between the two players of a match (r 0.4–0.7 for smash, half smash, clear), which
+  points to match-level conditions or annotation differences.
+
+* Next-shot prediction passes its NLL, top-1, top-3 and ECE gates. The landing gate is not yet
+  measured. Most of the gain comes from match-level context and tempo.
+* Rally outcome is close to chance until the last two strokes. Video features such as shuttle speed
+  and height may be required, so best-shot results are preliminary.
+* Perception is the critical dependency. Next steps are a learned hit detector and measuring stroke
+  F1 on dev matches with video.
 
 ## Reproducing
 
 ```bash
-pip install -r requirements.txt     # plus torch for the neural models
+pip install -r requirements.txt
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/wywyWang/CoachAI-Projects ~/data/coachai-projects
-export RALLYCHAIN_DATA=~/data/coachai-projects     # default location
-
-python scripts/eval/selftest.py                                        # seconds; scorers + test lock
-python scripts/eval/run.py g1 lgbm_contact --splits A B --seeds 0 1 2   # score a registered model
-python scripts/eval/compare.py g1 <candidate>                          # accept rule, logged
-python scripts/eval/canary_check.py g1                                 # incumbent on the 8 canary
-python scripts/eval/status.py                                          # current result tables
-bash analysis/playstyles/run_all.sh                                    # goal 4 case study
+python scripts/eval/selftest.py                                        # scorers + test lock
+python scripts/eval/run.py g1 lgbm_contact --splits A B --seeds 0 1 2   # score a model
+python scripts/eval/compare.py g1 <candidate>                          # accept rule
+python scripts/eval/status.py                                          # result tables
+G4_INCUMBENT=style11 python analysis/playstyles/g4_climb.py style11+tempo@diag  # playstyle (G4)
 ```
 
-To add a model, register it as `fit_predict(table, test_fold, seed)` in
-`rallychain/eval/models.py`. Unlocking the test set requires
-`RALLYCHAIN_UNLOCK_TEST=final-test-run`; never set it while tuning. Everything runs on CPU.
+To add a model, register it in `rallychain/eval/models.py` as `fit_predict(table, test_fold, seed)`.
+The test set opens only with `RALLYCHAIN_UNLOCK_TEST=final-test-run`.
 
 ## Code layout
 
 ```
-rallychain/data.py        loader: dedupe, homography, shot names, score, hitter/opponent; test lock
-rallychain/splits.py      match roles (test / canary / tune) and folds A and B
-rallychain/eval/          spec.json, scorers G1-G6, model registry, ledger, accept rule
-rallychain/nn/            rally tensors and neural models (transformer, match memory, autoencoder)
-rallychain/value.py       win-probability state table
-rallychain/{markov,hmm,lgbm_features,metrics,tasks}.py   baselines and shared metrics
-scripts/eval/             run, blend, compare, canary_check, status, selftest
-scripts/review/           batches for the review page (Appendix E)
-analysis/playstyles/      goal 4 case study
-video/                    perception prototype
-splits/                   test_matches.csv (locked), canary_matches.csv, folds.csv
+rallychain/data.py, splits.py   loader (with test lock) and match roles/folds
+rallychain/eval/                spec, scorers, model registry, ledger, accept rule
+rallychain/nn/, value.py, ...   next-shot and win-probability models
+scripts/eval/, scripts/review/  harness and review-page scripts
+analysis/playstyles/            goal 4
+video/                          perception prototype
+splits/                         test (locked), canary, folds
 ```
 
 ---
@@ -581,12 +595,11 @@ landing model + value model rolled out), which is the natural next step.
 
 ## Appendix E. Review desk for mel's hands-on checks
 
-One page for every human-judged check in the success spec (board section 12, orange rows):
+A private web page collects every human-judged check:
 G1 next-shot plausibility, G2 best-shot advice, G3 spot-the-fake, G4 player profiles,
 G5 tailored vs shared (blind A/B), G6 video overlays.
 
-Live page: https://claude.ai/artifact/NEMhpS4815xGojGe6AZH2F (artifact `abed570b-0965-462c-8a77-84ae01e2c7f8`).
-Answers are saved in the artifact's database, collection `answers`, one document per item
+Answers are saved in the page's database, collection `answers`, one document per item
 (`<batch>__<item>`: answer, note, flags, revealed, at). Only the owner can write.
 
 ### Files
@@ -637,3 +650,24 @@ player about to hit is on the bottom half; a rotation, not a mirror):
 
 Rules: dev matches only; never the 14 locked test matches or the 8 canary matches
 (`make_g1_batch.py` skips the canary list by default).
+
+## Appendix F. Playstyle climb (Dec 20)
+
+Code: `analysis/playstyles/g4_climb.py`; scorer `score_g4` in `rallychain/eval/scorers.py` (ties
+in distance now count as random, not as hits). Protocol: for each player with ≥ 2 tuning matches,
+matches are split at random into two halves (100 repeats, fixed seeds); a profile is computed per
+half; every feature is regressed on the half's gender, mean year and ShuttleSet22 share (pooled over
+all halves, no player identity) and replaced by its residual. Re-identification compares half A
+with every player's half B in z-scored Euclidean distance. The accept rule treats players as units:
+paired per-player top-5 gain > 2 SE on match halves and > 1 SE on tournament-disjoint halves.
+
+| Idea | Result (match halves; first five rows screened at 20 repeats before residualising) |
+|---|---|
+| Shot-family mix per hitter zone (24 to 101 features), with or without shrinkage to the tour mean | Worse (top-5 46–53%) |
+| Reply mix given the incoming shot | Worse (40–46%) |
+| Choice over expected, expectation from the G1 LightGBM (out of fold) | Invalid: the model learns each player from their other matches, so halves anti-correlate (r < 0) |
+| Choice over expected, leave-player-out count model | Worse (48–55%) |
+| Tempo (time to reply, shuttle speed by shot), base position, handedness proxies | +10.5 ± 3.8 pts raw, but mostly era and gender: +1 pt after residualising |
+| Per-feature weights 1/within-player variance, learned on other players (residualised) | +1 pt alone; +4.8 ± 3.6 pts with tempo (not accepted) |
+| Full Mahalanobis metric (shrunk within-player covariance) | Worse (overfits 21 training players) |
+
