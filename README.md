@@ -7,9 +7,9 @@
 We model elite singles badminton at the level of individual shots. The target system reads broadcast
 video, extracts stroke records, and predicts and values shots. Data are ShuttleSet and ShuttleSet22:
 94 matches and about 82k strokes. Fourteen matches are locked for a single final test. On 72 tuning
-matches with 5-fold match-level cross-validation, a blend of a match-memory transformer and LightGBM
-predicts the next shot type (18 classes) with NLL 1.299 and 48.4% top-1 accuracy. The best tree
-baseline scores 1.321 and 47.9%. Engineered features, still under review, reach NLL 1.269. Rally
+matches with 5-fold match-level cross-validation, LightGBM with engineered rally, match-memory and
+tempo features predicts the next shot type (18 classes) with NLL 1.246 and 50.4% top-1 accuracy,
+against 1.321 and 47.9% for raw fields. Rally
 outcome is hard to predict: win-probability AUC is 0.547. A perception prototype classifies shot type
 from geometry with 77.8% top-1 accuracy.
 
@@ -76,7 +76,7 @@ Entries marked * are proposed and not yet confirmed.
 | Model | Output | Ground truth | Climbed metric | Gates | Human check |
 |---|---|---|---|---|---|
 | Perception | x̂ and 3D rally from video | x on the same rallies | Stroke F1 (hit time ±3 frames, hitter, type); median landing error must not worsen | ≥ 95% of rallies found; F1 gate after first baseline*; 3D physics checks | 3D replay looks right |
-| 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.299), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
+| 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.246), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
 | 2 Best shot | V(s); Q(s,a) = P(winner) + P(in)·(1 − E[V(s′)]); a* = argmax Q over options with ≥ 5% support | Rally winner (V); DR estimate (a*) | Log loss of V (0.689) | V: AUC ≥ 0.56, ECE ≤ 2%; a*: DR gain ≥ 2 pts, 95% CI > 0 | Advice sound ≥ 70% |
 | 3 Policy | π(a \| s), kept close to professional play | DR estimate; simulated vs real rallies | DR win-rate gain at fixed closeness to pro play* | Simulated stats within 2 pts of real; real-vs-sim AUC ≤ 0.60; gain ≥ 3 pts | Fake spotted ≤ 60% |
 | 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches (features residualised on gender, year, dataset) | Re-identification top-5 of 28 | ≥ 60% (chance 18%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
@@ -96,7 +96,7 @@ Entries marked * are proposed and not yet confirmed.
 
 ## 5. Results
 
-The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agrees within 0.004 NLL.
+The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agrees within 0.006 NLL.
 
 **Table 1. Next shot (18 classes).**
 
@@ -104,11 +104,14 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
 |---|---|---|---|---|
 | LightGBM, raw fields at contact | 1.321 | 47.9% | 86.4% | 2.5% |
 | Transformer + match memory | 1.345 | 46.7% | 85.0% | 2.1% |
-| Blend (incumbent) | 1.299 | 48.4% | 86.6% | 1.0% |
-| LightGBM + engineered features (PR #8) | 1.269 | 49.5% | 87.6% | 1.8% |
-| LightGBM + engineered features, tempo, richer memory (lgbm_fe5, refit) | 1.248 | 50.3% | 88.2% | 1.5% |
-| lgbm_fe5 + within-match player adapter (Table 4) | 1.229 | 50.9% | 88.7% | 1.6% |
+| Blend of the two above | 1.299 | 48.4% | 86.6% | 1.0% |
+| LightGBM + hitter frame, rally, match memory | 1.269 | 49.5% | 87.6% | 1.8% |
+| + second memory block, tempo (lgbm_fe5) | 1.246 | 50.4% | 88.3% | 1.5% |
+| lgbm_fe5 + within-match player adapter (Table 4; incumbent)* | 1.229 | 50.9% | 88.7% | 1.6% |
 | *Gate* | ≤ 1.27 | ≥ 50% | ≥ 88% | ≤ 2% |
+
+\* Scored on refits of lgbm_fe5 with nested folds (shared NLL 1.248 on the same rows); gain 0.019
+over that refit.
 
 **Table 2. Rally win probability.**
 
@@ -164,9 +167,10 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
   correlate between the two players of a match (r 0.4–0.7 for smash, half smash, clear), which
   points to match-level conditions or annotation differences.
 
-* Next-shot prediction passes its measurable gates, and most of the gain comes from match-level
-  context. Player style, as seen through shot labels, is specific to the match: what transfers is
-  learned from the current match, not from a player's history.
+* Next-shot prediction passes its NLL, top-1, top-3 and ECE gates. The landing gate is not yet
+  measured. Most of the gain comes from match-level context and tempo. Player style, as seen through
+  shot labels, is specific to the match: what transfers is learned from the current match, not from a
+  player's history.
 * Rally outcome is close to chance until the last two strokes. Video features such as shuttle speed
   and height may be required, so best-shot results are preliminary.
 * Perception is the critical dependency. Next steps are a learned hit detector and measuring stroke
