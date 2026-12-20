@@ -3,3 +3,4 @@ pandas
 scikit-learn
 lightgbm
 matplotlib
+# torch  # only for scripts/run_seq_value.py

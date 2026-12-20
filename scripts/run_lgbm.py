@@ -1,17 +1,12 @@
 import json, sys, time
 import numpy as np, lightgbm as lgb
 from rallychain.tasks import dev_strokes
-from rallychain.lgbm_features import build
+from rallychain.lgbm_features import build, PARAMS, REG
 from rallychain.metrics import evaluate
 from rallychain.data import N_TYPES
 
 d = dev_strokes()
 tgt = d[d.is_target]
-PARAMS = dict(objective="multiclass", num_class=N_TYPES, learning_rate=0.05, num_leaves=31,
-              min_data_in_leaf=40, feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1,
-              lambda_l2=1.0, cat_smooth=10, verbose=-1, num_threads=3, seed=0)
-REG = dict(learning_rate=0.03, num_leaves=15, min_data_in_leaf=100, lambda_l2=5.0, cat_smooth=50,
-           cat_l2=20, min_data_per_group=200, max_cat_threshold=16)
 for name in sys.argv[1:] or ["strict", "default", "contact", "leaky"]:
     # name = <feature set>[+noid][+reg]
     t0 = time.time(); fs = name.split("+")[0]

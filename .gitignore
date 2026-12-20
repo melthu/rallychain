@@ -32,3 +32,17 @@ venv/
 # Out-of-fold predictions (regenerate with scripts/)
 results/oof/
 *.log
+
+# Playstyle analysis outputs (regenerate with analysis/playstyles/run_all.sh)
+analysis/playstyles/*.pkl
+analysis/playstyles/*.npy
+analysis/playstyles/*.json
+analysis/playstyles/out/
+
+# Value-model out-of-fold predictions (regenerate with scripts/run_value.py)
+results/value/*.pkl
+video/results/*.pkl
+results/review/
+
+# Eval harness out-of-fold predictions (regenerate with scripts/eval/run.py)
+results/oof/eval/

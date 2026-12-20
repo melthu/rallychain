@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RallyChain review desk</title>
+<meta name="claude:search" content="A review desk for judging a badminton shot model by eye. Each item shows a rally so far on a court diagram with the model's top predicted next shots and where they land, and the reviewer answers with one click plus an optional note. Answers are saved so pass rates can be scored; batches of items can be swapped in. Similar to a labelling or annotation tool.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0d1613);--ink:light-dark(#0f1f19,#e6eee9);--mute:light-dark(#5b6b64,#93a59d);
+--line:light-dark(#dfe6e2,#22332c);--card:light-dark(#f3f6f4,#14211c);
+--court:#17624a;--courtd:#12513d;--accent:#ffd23f;--yes:#1f9d63;--no:#d9472b;
+--p1:#ff6a3d;--p2:#3b8bff;--p3:#c15cff}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,.cond{font-family:"Barlow Condensed",Barlow,sans-serif;letter-spacing:.01em}
+button,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:1px solid var(--line);background:var(--card);border-radius:10px;min-height:44px;padding:0 14px}
+button:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid var(--p2);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}
+header h1{font-size:26px;margin:0;line-height:1.05}
+header select{min-height:44px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:0 10px;max-width:100%}
+#score{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pill{border-radius:999px;padding:4px 12px;background:var(--card);border:1px solid var(--line);font-size:14px;white-space:nowrap}
+.pill b{font-family:"Barlow Condensed";font-size:18px}
+.pass{background:color-mix(in srgb,var(--yes) 18%,transparent);border-color:var(--yes)}
+.fail{background:color-mix(in srgb,var(--no) 15%,transparent);border-color:var(--no)}
+#save{font-size:13px;color:var(--mute)}
+main{display:grid;grid-template-columns:minmax(0,1fr);gap:0;max-width:1400px;margin:0 auto}
+@media(min-width:900px){main{grid-template-columns:minmax(0,46fr) minmax(0,54fr);min-height:calc(100vh - 130px)}}
+#courtwrap{background:var(--court);display:flex;flex-direction:column;align-items:center;justify-content:center;padding:10px;position:relative}
+#court{width:100%;height:min(78vh,760px);display:block}
+#courtnote{color:#d8efe5;font-size:13px;text-align:center;padding:4px 8px}
+#panel{padding:18px 22px 24px;display:flex;flex-direction:column;gap:14px}
+#ctx{display:flex;flex-wrap:wrap;gap:8px;align-items:baseline}
+#ctx h2{margin:0;font-size:30px;line-height:1.05;width:100%}
+.meta{color:var(--mute);font-size:15px}
+.board{display:inline-flex;gap:10px;align-items:center;font-family:"Barlow Condensed";font-size:20px;background:var(--ink);color:var(--bg);border-radius:8px;padding:2px 12px}
+#q{font-family:"Barlow Condensed";font-size:24px;font-weight:600;line-height:1.15;margin:4px 0 0}
+#help{color:var(--mute);font-size:15px;margin:0}
+#opts{display:grid;gap:8px}
+.opt{display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.opt .n{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-family:"Barlow Condensed";font-size:18px}
+.opt .nm{font-weight:600;font-size:17px}
+.bar{height:8px;border-radius:4px;background:var(--line);margin-top:4px;overflow:hidden}
+.bar i{display:block;height:100%}
+.opt .pct{font-size:13px;color:var(--mute)}
+.opt button{min-height:36px;font-size:14px;padding:0 10px}
+.opt button[aria-pressed=true]{background:var(--no);color:#fff;border-color:var(--no)}
+.opt.hl{outline:2px solid var(--accent)}
+#answers{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+#answers button{min-height:64px;font-size:20px;font-weight:600;font-family:"Barlow Condensed";border-width:2px}
+#answers button kbd{font-size:13px;opacity:.6;margin-left:6px;font-family:Barlow}
+#answers button[aria-pressed=true]{color:#fff}
+#answers button[data-tone=yes][aria-pressed=true]{background:var(--yes);border-color:var(--yes)}
+#answers button[data-tone=no][aria-pressed=true]{background:var(--no);border-color:var(--no)}
+#answers button[data-tone=mid][aria-pressed=true]{background:var(--p2);border-color:var(--p2)}
+textarea{width:100%;min-height:64px;font-size:16px;border-radius:10px;border:1px solid var(--line);background:var(--card);padding:8px 10px;resize:vertical}
+#row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#row a{color:var(--ink);font-weight:600}
+#truth{border-left:4px solid var(--accent);padding:6px 12px;background:var(--card);border-radius:0 10px 10px 0}
+#nav{display:flex;gap:10px;align-items:center;margin-top:auto}
+#nav button{flex:1}
+#dots{display:flex;flex-wrap:wrap;gap:6px;padding:12px 18px 20px;max-width:1400px;margin:0 auto}
+#dots button{width:34px;min-height:34px;padding:0;font-size:13px;border-radius:8px}
+#dots button.cur{outline:3px solid var(--accent)}
+#dots button.yes{background:var(--yes);color:#fff;border-color:var(--yes)}
+#dots button.no{background:var(--no);color:#fff;border-color:var(--no)}
+#dots button.mid{background:var(--p2);color:#fff;border-color:var(--p2)}
+#tabs{display:flex;gap:8px}
+#tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+#cardimg{max-width:100%;border-radius:10px;background:#fff}
+video{width:100%;border-radius:10px;background:#000}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.stats div{background:var(--card);border-radius:10px;padding:8px 10px}
+.stats b{display:block;font-family:"Barlow Condensed";font-size:24px}
+#empty{padding:40px 20px;text-align:center;color:var(--mute)}
+.hide{display:none!important}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Review desk</h1>
+  <select id="batch" aria-label="Review batch"></select>
+  <div id="score"></div>
+</header>
+<div id="empty" class="hide">Loading review batches…</div>
+<main id="main">
+  <section id="courtwrap">
+    <svg id="court" role="img" aria-label="Court diagram of the rally so far and the predicted shots"></svg>
+    <button id="hist" class="hide" style="background:#0f4a37;color:#fff;border-color:#2f7d63"></button>
+    <div id="courtnote"></div>
+  </section>
+  <section id="panel">
+    <div id="ctx"></div>
+    <div id="tabs" class="hide"></div>
+    <div id="extra"></div>
+    <p id="q"></p>
+    <p id="help"></p>
+    <div id="opts"></div>
+    <div id="answers"></div>
+    <label for="note" class="meta">Note (optional; saved as you type)</label>
+    <textarea id="note" placeholder="Why, or what a pro would play instead"></textarea>
+    <div id="row"></div>
+    <div id="truth" class="hide"></div>
+    <div id="nav">
+      <button id="prev">← Previous</button>
+      <span id="pos" class="meta"></span>
+      <button id="next">Next →</button>
+    </div>
+    <div id="save"></div>
+  </section>
+</main>
+<div id="dots"></div>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const PC = ["var(--p1)","var(--p2)","var(--p3)","#ffffff"];
+const S = {full: false, batches: [], batch: null, idx: 0, ans: {}, db: null, dbState: "connecting", tab: "A", hl: -1, reveal: {}};
+const LS = "rallychain-review-v1";
+const local = (() => { try { return JSON.parse(localStorage.getItem(LS)) || {}; } catch { return {}; } })();
+const saveLocal = () => { try { localStorage.setItem(LS, JSON.stringify(local)); } catch {} };
+
+const key = it => S.batch.id + "__" + it.id;
+const cur = () => S.batch?.items[S.idx];
+const tone = v => { const a = S.batch.answers.find(x => x.v === v); return a?.tone || (a === S.batch.answers[0] ? "yes" : a === S.batch.answers[S.batch.answers.length - 1] ? "no" : "mid"); };
+const fmt = t => { if (t == null) return ""; t = Math.floor(t); const h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), s = t % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0"); };
+const safeUrl = u => /^https:\/\//.test(u || "") ? u : null;
+const yt = (u, t) => { const s = safeUrl(u); if (!s) return null; return s + (s.includes("?") ? "&" : "?") + "t=" + Math.max(0, Math.floor(t || 0)) + "s"; };
+
+// ---------- court drawing (court units: x 25..325, y 150..810, net 480; ~2 cm per unit)
+const svg = $("court");
+function courtLines() {
+  const L = [];
+  const line = (x1, y1, x2, y2, w = 2) => L.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#eaf6f0" stroke-width="${w}" opacity=".85"/>`);
+  L.push(`<rect x="25" y="150" width="300" height="660" fill="var(--courtd)"/>`);
+  line(25, 150, 325, 150); line(25, 810, 325, 810); line(25, 150, 25, 810); line(325, 150, 325, 810);
+  line(48, 150, 48, 810); line(302, 150, 302, 810);              // singles sidelines
+  line(25, 383, 325, 383); line(25, 577, 325, 577);              // short service lines
+  line(25, 187, 325, 187); line(25, 773, 325, 773);              // doubles long service lines
+  line(175, 150, 175, 383); line(175, 577, 175, 810);            // centre line
+  L.push(`<line x1="5" y1="480" x2="345" y2="480" stroke="#fff" stroke-width="5"/>`);
+  L.push(`<text x="350" y="476" fill="#d8efe5" font-size="13" text-anchor="end">net</text>`);
+  return L.join("");
+}
+const defs = `<defs>${["me","opp","p0","p1","p2","t"].map(k => `<marker id="ar-${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${{me:"#ffffff",opp:"#9fd8c2",p0:PC[0],p1:PC[1],p2:PC[2],t:"var(--accent)"}[k]}"/></marker>`).join("")}</defs>`;
+
+function strokesSvg(strokes, emph) {
+  const n = strokes.length; let out = "";
+  strokes.forEach((s, i) => {
+    if (!s.hit || !s.land) return;
+    const age = n - 1 - i, op = Math.max(.18, 1 - age * .16), last = i === n - 1 && emph;
+    const col = s.me ? "#ffffff" : "#9fd8c2";
+    out += `<line x1="${s.hit[0]}" y1="${s.hit[1]}" x2="${s.land[0]}" y2="${s.land[1]}" stroke="${col}" stroke-width="${last ? 4 : 2.4}" opacity="${op}" marker-end="url(#ar-${s.me ? "me" : "opp"})" stroke-linecap="round"/>`;
+    out += `<g opacity="${op}"><circle cx="${s.land[0]}" cy="${s.land[1]}" r="11" fill="${col}"/><text x="${s.land[0]}" y="${s.land[1] + 4.5}" font-size="13" font-weight="700" text-anchor="middle" fill="#0f3a2c">${s.n}</text></g>`;
+  });
+  return out;
+}
+function playersSvg(now, it) {
+  let out = "";
+  if (now?.opp) out += `<g><circle cx="${now.opp[0]}" cy="${now.opp[1]}" r="13" fill="none" stroke="#9fd8c2" stroke-width="3"/><text x="${now.opp[0]}" y="${now.opp[1] - 19}" font-size="15" fill="#d8efe5" text-anchor="middle">${esc(short(it.opponent))}</text></g>`;
+  if (now?.me) out += `<g><circle cx="${now.me[0]}" cy="${now.me[1]}" r="14" fill="#fff"/><text x="${now.me[0]}" y="${now.me[1] + 32}" font-size="15" font-weight="700" fill="#fff" text-anchor="middle">${esc(short(it.hitter))} to hit</text></g>`;
+  return out;
+}
+function predsSvg(preds, from, hl) {
+  let blobs = "", arrows = "";
+  preds.forEach((p, r) => {
+    const col = PC[r], dim = hl >= 0 && hl !== r ? .25 : 1;
+    const comps = (p.land || []).filter(c => c.w >= 0.15).sort((a, b) => b.w - a.w);
+    comps.forEach((c, j) => {
+      blobs += `<ellipse cx="${c.mu[0]}" cy="${c.mu[1]}" rx="${c.sd[0]}" ry="${c.sd[1]}" fill="${col}" fill-opacity="${(.12 + .3 * c.w) * dim}" stroke="${col}" stroke-width="2" stroke-opacity="${.9 * dim}"/>`;
+      if (from && (j === 0 || c.w >= 0.3)) arrows += `<line x1="${from[0]}" y1="${from[1]}" x2="${c.mu[0]}" y2="${c.mu[1]}" stroke="${col}" stroke-width="${j ? 2.5 : 4}" ${j ? 'stroke-dasharray="8 6"' : ""} opacity="${dim}" marker-end="url(#ar-p${r})" stroke-linecap="round"/>`;
+      arrows += `<g opacity="${dim}"><circle cx="${c.mu[0]}" cy="${c.mu[1]}" r="${j ? 10 : 13}" fill="${col}" stroke="#fff" stroke-width="2"/><text x="${c.mu[0]}" y="${c.mu[1] + (j ? 4 : 5)}" font-size="${j ? 12 : 15}" font-weight="700" text-anchor="middle" fill="#fff">${r + 1}</text></g>`;
+    });
+  });
+  return blobs + arrows;
+}
+function truthSvg(t, from) {
+  if (!t?.land) return "";
+  return (from ? `<line x1="${from[0]}" y1="${from[1]}" x2="${t.land[0]}" y2="${t.land[1]}" stroke="var(--accent)" stroke-width="3" stroke-dasharray="7 5" marker-end="url(#ar-t)"/>` : "") +
+    `<path d="${star(t.land[0], t.land[1], 15)}" fill="var(--accent)" stroke="#0f3a2c" stroke-width="1.5"/><text x="${t.land[0]}" y="${t.land[1] - 20}" font-size="15" font-weight="700" fill="var(--accent)" text-anchor="middle">${esc(t.type)}</text>`;
+}
+function star(x, y, r) { let d = ""; for (let i = 0; i < 10; i++) { const a = Math.PI / 5 * i - Math.PI / 2, rr = i % 2 ? r * .45 : r; d += (i ? "L" : "M") + (x + rr * Math.cos(a)).toFixed(1) + "," + (y + rr * Math.sin(a)).toFixed(1); } return d + "Z"; }
+function short(n) { if (!n) return ""; const p = String(n).split(" "); const up = p.find(w => w.length > 1 && w === w.toUpperCase()); return up ? up[0] + up.slice(1).toLowerCase() : p[p.length - 1]; }
+
+function drawCourt() {
+  const it = cur(); if (!it) return;
+  const k = S.batch.kind; let body = courtLines();
+  const from = it.now?.contact || it.strokes?.[it.strokes.length - 1]?.land;
+  if (k === "realfake") {
+    const n = S.play ?? it.strokes.length;
+    body += strokesSvg(it.strokes.slice(0, n).map((s, i) => ({...s})), true);
+  } else if (it.strokes) {
+    body += strokesSvg(S.full ? it.strokes : it.strokes.slice(-4), true) + playersSvg(it.now, it);
+    const preds = k === "ab" ? it[S.tab]?.preds : it.preds;
+    if (preds) body += predsSvg(preds, from, S.hl);
+    if (S.reveal[key(it)] && it.truth) body += truthSvg(it.truth, from);
+  }
+  svg.setAttribute("viewBox", "-15 110 380 740");
+  svg.innerHTML = defs + body;
+  const hb = $("hist"); hb.classList.toggle("hide", k === "realfake" || !it.strokes || it.strokes.length <= 4);
+  hb.textContent = S.full ? "Show last 4 strokes only" : `Show all ${it.strokes?.length || 0} earlier strokes`;
+  $("courtnote").textContent = it.strokes ? (k === "realfake" ? "Whole rally, stroke by stroke. Numbers are stroke order." : "White = strokes by the player about to hit, green = opponent. Numbers are stroke order; faded = earlier. Coloured blobs = where each predicted shot would land (about 2 in 3 land inside); a dashed arrow is that shot's second likely target. Hover a shot to isolate it.") : "";
+}
+
+// ---------- panel
+function renderPanel() {
+  const it = cur(), B = S.batch; if (!it) return;
+  const a = S.ans[key(it)] || {};
+  const sc = it.score ? `<span class="board">${esc(short(it.hitter))} ${it.score[0]} – ${it.score[1]} ${esc(short(it.opponent))}</span>` : "";
+  $("ctx").innerHTML = `<h2>${esc(it.title || it.id)}</h2>${sc}<span class="meta">${[it.set && "Set " + it.set, it.rally && "rally " + it.rally, it.stroke && "next is stroke " + it.stroke, it.now?.height && "contact " + it.now.height].filter(Boolean).map(esc).join(" · ")}</span>`;
+  $("q").textContent = it.question || B.question; $("help").textContent = it.help || B.help || "";
+  // tabs for A/B
+  $("tabs").classList.toggle("hide", B.kind !== "ab");
+  if (B.kind === "ab") $("tabs").innerHTML = ["A", "B"].map(t => `<button data-tab="${t}" aria-pressed="${S.tab === t}">Show ${t}</button>`).join("");
+  // extra media
+  let ex = "";
+  if (B.kind === "card") {
+    if (it.image) ex += `<img id="cardimg" alt="${esc(it.title)}" src="${esc(it.image)}">`;
+    if (it.stats) ex += `<div class="stats">${it.stats.map(s => `<div><span class="meta">${esc(s.label)}</span><b>${esc(s.value)}</b></div>`).join("")}</div>`;
+    if (it.text) ex += `<p>${esc(it.text)}</p>`;
+  }
+  if (B.kind === "video" && it.src) ex += `<video controls preload="metadata" src="${esc(it.src)}#t=${+it.start || 0}"></video>`;
+  if (B.kind === "realfake") ex += `<div id="row2" style="display:flex;gap:10px;flex-wrap:wrap"><button id="play">▶ Play rally</button><button id="all">Show whole rally</button><span class="meta">${it.strokes.length} strokes${it.end ? " · ends: " + esc(it.end) : ""}</span></div>`;
+  $("extra").innerHTML = ex;
+  // options (predictions)
+  const preds = B.kind === "ab" ? it[S.tab]?.preds : it.preds;
+  const flags = a.flags || [];
+  $("opts").innerHTML = (preds || []).map((p, r) => `<div class="opt${S.hl === r ? " hl" : ""}" data-r="${r}"><span class="n" style="background:${PC[r]}">${r + 1}</span><div><div class="nm">${esc(p.type)}${p.label ? ` <span class="meta">${esc(p.label)}</span>` : ""}</div><div class="bar"><i style="width:${Math.round((p.p || 0) * 100)}%;background:${PC[r]}"></i></div><div class="pct">${p.p != null ? Math.round(p.p * 100) + "% model probability" : ""}${p.value != null ? " · win chance " + Math.round(p.value * 100) + "%" : ""}</div></div>${B.kind === "topk" ? `<button data-flag="${esc(p.type)}" aria-pressed="${flags.includes(p.type)}" title="Mark this one as not plausible (key ${r + 1})">Not this one</button>` : ""}</div>`).join("");
+  // answers
+  $("answers").innerHTML = B.answers.map(x => `<button data-v="${esc(x.v)}" data-tone="${tone(x.v)}" aria-pressed="${a.answer === x.v}">${esc(x.label)}${x.key ? `<kbd>${esc(x.key.toUpperCase())}</kbd>` : ""}</button>`).join("");
+  $("note").placeholder = B.note_hint || "Why, or what a pro would play instead";
+  const note = $("note"); if (document.activeElement !== note) note.value = a.note || "";
+  // video + reveal row
+  let row = "";
+  const v = it.video;
+  if (v?.url && safeUrl(v.url)) {
+    const u = yt(v.url, v.rally_start);
+    row += `<a href="${esc(u)}" target="_blank" rel="noopener">▶ Watch on YouTube from ${fmt(v.rally_start)}</a><span class="meta">${v.hit != null ? "pause at " + fmt(v.hit) + " (" + Math.round(v.hit - v.rally_start) + " s in), just before the shot" : ""}${v.approx ? " · time may be off" : ""}</span>`;
+  }
+  if (it.truth && B.reveal !== false) row += `<button id="rev">${S.reveal[key(it)] ? "Hide" : "Show"} what was played (R)</button>`;
+  $("row").innerHTML = row;
+  const t = it.truth, tr = $("truth");
+  if (t && S.reveal[key(it)]) {
+    tr.classList.remove("hide");
+    tr.innerHTML = `Actually played: <b>${esc(t.type)}</b>${t.rank ? ` · model ranked it #${t.rank} (${Math.round(t.p * 100)}%)` : ""}`;
+  } else tr.classList.add("hide");
+  $("pos").textContent = `${S.idx + 1} of ${B.items.length}`;
+  $("prev").disabled = S.idx === 0; $("next").disabled = S.idx === B.items.length - 1;
+}
+
+function renderDots() {
+  const B = S.batch;
+  $("dots").innerHTML = B.items.map((it, i) => { const a = S.ans[key(it)]; return `<button data-i="${i}" class="${i === S.idx ? "cur " : ""}${a?.answer ? tone(a.answer) : ""}" aria-label="Item ${i + 1}${a?.answer ? ", answered " + esc(a.answer) : ""}">${i + 1}</button>`; }).join("");
+}
+function renderScore() {
+  const B = S.batch, rule = B.pass_rule || {};
+  const done = B.items.map(it => S.ans[key(it)]).filter(a => a?.answer);
+  let s = `<span class="pill"><b>${done.length}</b> / ${B.items.length} answered</span>`;
+  if (rule.answer && done.length) {
+    const k = done.filter(a => a.answer === rule.answer).length, r = k / done.length;
+    const lab = B.answers.find(x => x.v === rule.answer)?.label || rule.answer;
+    const ok = rule.at_least != null ? r >= rule.at_least : r <= rule.at_most;
+    const tgt = rule.at_least != null ? "≥ " + Math.round(rule.at_least * 100) + "%" : "≤ " + Math.round(rule.at_most * 100) + "%";
+    s += `<span class="pill ${done.length === B.items.length ? (ok ? "pass" : "fail") : ""}">${esc(lab)} <b>${Math.round(r * 100)}%</b> (${k}/${done.length}) · pass ${tgt}</span>`;
+  } else if (rule.blind) s += `<span class="pill">Scored by Claude after you finish (blind)</span>`;
+  const st = {connecting: "Connecting to saved answers…", ok: "Answers save automatically", local: "Saving only in this browser: open the page on claude.ai, signed in, to save for scoring", ro: "You can view but not save answers here"}[S.dbState];
+  $("score").innerHTML = s + `<span id="save">${esc(st)}</span>`;
+}
+function render() { if (!S.batch) return; drawCourt(); renderPanel(); renderDots(); renderScore(); }
+
+// ---------- answers
+const queues = {};
+function store(it, patch) {
+  const k = key(it);
+  const a = {batch: S.batch.id, item: it.id, check: S.batch.check, flags: [], note: "", answer: null, revealed: false, ...(S.ans[k] || {}), ...patch, at: new Date().toISOString()};
+  S.ans[k] = a; local[k] = a; saveLocal();
+  if (S.db && S.dbState === "ok") {
+    queues[k] = (queues[k] || Promise.resolve()).then(() => S.db.doc("answers/" + k).set(a)).catch(e => {
+      if (e?.code === "invalid_argument") { S.dbState = "ro"; renderScore(); }
+      else { S.dbState = "local"; renderScore(); }
+    });
+  }
+}
+function answer(v) {
+  const it = cur(); store(it, {answer: v, revealed: !!S.reveal[key(it)] || !!S.ans[key(it)]?.revealed});
+  render();
+  if (S.idx < S.batch.items.length - 1) setTimeout(() => { S.idx++; S.hl = -1; render(); }, 220);
+}
+
+// ---------- events
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const it = cur();
+  if (b.dataset.v) answer(b.dataset.v);
+  else if (b.dataset.flag) { const f = new Set(S.ans[key(it)]?.flags || []); f.has(b.dataset.flag) ? f.delete(b.dataset.flag) : f.add(b.dataset.flag); store(it, {flags: [...f]}); render(); }
+  else if (b.dataset.i) { S.idx = +b.dataset.i; S.hl = -1; render(); }
+  else if (b.dataset.tab) { S.tab = b.dataset.tab; render(); }
+  else if (b.id === "prev" && S.idx > 0) { S.idx--; S.hl = -1; render(); }
+  else if (b.id === "next" && S.idx < S.batch.items.length - 1) { S.idx++; S.hl = -1; render(); }
+  else if (b.id === "rev") toggleReveal();
+  else if (b.id === "hist") { S.full = !S.full; drawCourt(); }
+  else if (b.id === "play") play();
+  else if (b.id === "all") { clearInterval(S.timer); S.play = null; drawCourt(); }
+});
+function toggleReveal() {
+  const it = cur(); if (!it?.truth) return;
+  const k = key(it); S.reveal[k] = !S.reveal[k];
+  if (S.reveal[k] && !S.ans[k]?.answer) store(it, {revealed: true}); // revealed before answering: logged
+  render();
+}
+function play() {
+  const it = cur(); clearInterval(S.timer); S.play = 0; drawCourt();
+  S.timer = setInterval(() => { S.play++; drawCourt(); if (S.play >= it.strokes.length) { clearInterval(S.timer); } }, 650);
+}
+$("opts").addEventListener("mouseover", e => { const o = e.target.closest(".opt"); const r = o ? +o.dataset.r : -1; if (r !== S.hl) { S.hl = r; drawCourt(); document.querySelectorAll(".opt").forEach(x => x.classList.toggle("hl", +x.dataset.r === r)); } });
+$("opts").addEventListener("mouseleave", () => { S.hl = -1; drawCourt(); document.querySelectorAll(".opt").forEach(x => x.classList.remove("hl")); });
+let nt;
+$("note").addEventListener("input", e => { clearTimeout(nt); const it = cur(), v = e.target.value; nt = setTimeout(() => store(it, {note: v}), 700); });
+$("note").addEventListener("blur", e => { clearTimeout(nt); const it = cur(); if ((S.ans[key(it)]?.note || "") !== e.target.value) store(it, {note: e.target.value}); });
+document.addEventListener("keydown", e => {
+  if (!S.batch || e.target.matches("textarea,select,input") || e.metaKey || e.ctrlKey || e.altKey) return;
+  const k = e.key.toLowerCase(), a = S.batch.answers.find(x => x.key === k);
+  if (a) { e.preventDefault(); answer(a.v); }
+  else if (e.key === "ArrowRight" && S.idx < S.batch.items.length - 1) { S.idx++; S.hl = -1; render(); }
+  else if (e.key === "ArrowLeft" && S.idx > 0) { S.idx--; S.hl = -1; render(); }
+  else if (k === "r") toggleReveal();
+  else if (["1", "2", "3"].includes(k) && S.batch.kind === "topk") document.querySelector(`.opt[data-r="${+k - 1}"] button`)?.click();
+});
+$("batch").addEventListener("change", e => openBatch(e.target.value));
+
+// ---------- loading
+async function getJSON(u) { const r = await fetch(u); if (!r.ok) throw new Error(u + " " + r.status); return r.json(); }
+async function openBatch(id, idx) {
+  const meta = S.batches.find(b => b.id === id) || S.batches[0];
+  S.batch = await getJSON("batches/" + meta.file);
+  S.idx = Math.min(idx ?? firstOpen(), S.batch.items.length - 1); S.tab = "A"; S.play = null;
+  $("batch").value = meta.id; render();
+}
+function firstOpen() { const i = S.batch.items.findIndex(it => !S.ans[key(it)]?.answer); return i < 0 ? 0 : i; }
+
+async function start(saved) {
+  Object.assign(S.ans, local);
+  try {
+    S.batches = await getJSON("batches/index.json");
+  } catch (e) { $("empty").classList.remove("hide"); $("empty").textContent = "No review batches found."; $("main").classList.add("hide"); return; }
+  $("batch").innerHTML = S.batches.map(b => `<option value="${esc(b.id)}">${esc(b.title)}</option>`).join("");
+  const want = saved?.batch && S.batches.find(b => b.id === saved.batch) ? saved.batch : (S.batches.find(b => !b.done) || S.batches[0]).id;
+  await openBatch(want, saved?.batch === want ? saved.idx : undefined);
+  connectDb();
+}
+async function connectDb() {
+  const fallback = setTimeout(() => { if (S.dbState === "connecting") { S.dbState = "local"; renderScore(); } }, 10000);
+  let db = null;
+  try { db = await window.claude?.use?.("db"); } catch {}
+  if (!db) { clearTimeout(fallback); S.dbState = "local"; renderScore(); return; }
+  S.db = db;
+  db.collection("answers").onSnapshot(snap => {
+    clearTimeout(fallback);
+    if (!snap.metadata.fromCache && S.dbState === "connecting") {
+      S.dbState = "ok";
+      // push answers made in this browser that the store does not have yet (offline or earlier visit)
+      const have = new Set(snap.docs.map(d => d.id));
+      Object.entries(local).forEach(([k, a]) => { if (!have.has(k) && a?.batch) queues[k] = (queues[k] || Promise.resolve()).then(() => db.doc("answers/" + k).set(a)).catch(() => {}); });
+    }
+    snap.docs.forEach(d => { const v = d.data(); const mine = S.ans[d.id]; if (!mine || (v.at || "") >= (mine.at || "")) S.ans[d.id] = {...v}; });
+    if (document.activeElement !== $("note")) render(); else { renderDots(); renderScore(); }
+  }, () => { clearTimeout(fallback); S.dbState = "local"; renderScore(); });
+}
+window.claude?.hot?.snapshot?.(() => ({batch: S.batch?.id, idx: S.idx}));
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+model,logloss,auc,auc_2plus_from_end,top1,top3,nll,n_targets
+GRU V(state),0.6915,0.5377,0.5171,,,,
+"GRU Q(state, shot type)",0.6908,0.5399,0.5137,,,,
+"GRU Q(state, shot type, landing)",0.6914,0.5687,0.5129,,,,
+GRU next-shot head (at contact),,,,0.4649,0.8539,1.3343,61970.0

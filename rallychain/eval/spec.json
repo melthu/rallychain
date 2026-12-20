@@ -1,0 +1,86 @@
+{
+  "_doc": "Goals, primary metrics, gates and the accept rule (board section 12, Dec 17). Edit here only: every scorer, runner and the accept rule read this file. Gates are fixed; only mel moves them.",
+  "accept_rule": {
+    "min_gain_se": 2.0,
+    "min_folds_better": 4,
+    "seeds": 3,
+    "second_split": "B",
+    "second_split_rule": "same_sign_and_1se",
+    "second_split_min_gain_se": 1.0,
+    "canary_every_accepts": 10,
+    "tie": "simpler"
+  },
+  "goals": {
+    "g1": {
+      "name": "Next shot",
+      "unit": "target stroke",
+      "primary": "nll",
+      "lower_is_better": true,
+      "gates": [
+        {"metric": "top1", "op": ">=", "value": 0.50},
+        {"metric": "top3", "op": ">=", "value": 0.88},
+        {"metric": "nll", "op": "<=", "value": 1.27},
+        {"metric": "landing_median_m", "op": "<=", "value": 1.40},
+        {"metric": "ece", "op": "<=", "value": 0.02},
+        {"metric": "folds_better_than_ref", "op": ">=", "value": 5, "ref": "lgbm_contact"}
+      ],
+      "mel_check": {"what": "actual shot plausible in top 3", "n": 40, "pass": 0.90}
+    },
+    "g2": {
+      "name": "Best shot (rally win probability)",
+      "unit": "stroke in a rally with a recorded winner",
+      "primary": "logloss",
+      "lower_is_better": true,
+      "gates": [
+        {"metric": "auc", "op": ">=", "value": 0.56},
+        {"metric": "ece", "op": "<=", "value": 0.02},
+        {"metric": "dr_gain_pts", "op": ">=", "value": 2.0, "note": "doubly-robust policy gain, CI lower bound > 0"}
+      ],
+      "mel_check": {"what": "advice sound", "n": 30, "pass": 0.70}
+    },
+    "g3": {
+      "name": "Shot policies (rally simulator)",
+      "unit": "simulated stroke incl. rally-end events",
+      "primary": "sim_nll",
+      "lower_is_better": true,
+      "gates": [
+        {"metric": "max_stat_gap_pts", "op": "<=", "value": 2.0, "note": "rally length / shot mix / error rate"},
+        {"metric": "real_vs_sim_auc", "op": "<=", "value": 0.60},
+        {"metric": "plan_gain_pts", "op": ">=", "value": 3.0}
+      ],
+      "mel_check": {"what": "spot the fake rally", "n": 30, "pass_at_most": 0.60}
+    },
+    "g4": {
+      "name": "Playstyles",
+      "unit": "player",
+      "primary": "reid_top5",
+      "lower_is_better": false,
+      "gates": [
+        {"metric": "split_half_r", "op": ">=", "value": 0.6},
+        {"metric": "reid_top5", "op": ">=", "value": 0.60},
+        {"metric": "ari", "op": ">=", "value": 0.6}
+      ],
+      "mel_check": {"what": "profiles ring true"}
+    },
+    "g5": {
+      "name": "Tailored to a player",
+      "unit": "player with >= 5 matches",
+      "primary": "mean_nll_gain",
+      "lower_is_better": false,
+      "gates": [
+        {"metric": "frac_players_gain", "op": ">=", "value": 0.80},
+        {"metric": "worst_player_loss", "op": "<=", "value": 0.01}
+      ],
+      "report": ["gain_vs_matches (1, 2, 4, 8)"]
+    },
+    "g6": {
+      "name": "Computer vision (video -> stroke records)",
+      "unit": "gold stroke",
+      "primary": "stroke_f1",
+      "lower_is_better": false,
+      "match_tolerance_frames": 3,
+      "gates": [],
+      "note": "Gates come from board section 11; the end-to-end check is next-shot top-1 on video records within 2 pts of gold records."
+    }
+  }
+}

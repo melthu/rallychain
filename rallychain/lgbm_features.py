@@ -48,3 +48,12 @@ def build(d: pd.DataFrame, feature_set: str = "default", n_lags: int = 3) -> pd.
     for c in ["y_lag1", "y_lag2", "y_lag3"]:
         X[c] = X[c].cat.set_categories(range(19))
     return X
+
+
+# LightGBM settings shared by scripts/run_lgbm.py and the eval harness (rallychain/eval/models.py)
+from .data import N_TYPES  # noqa: E402
+PARAMS = dict(objective="multiclass", num_class=N_TYPES, learning_rate=0.05, num_leaves=31,
+              min_data_in_leaf=40, feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1,
+              lambda_l2=1.0, cat_smooth=10, verbose=-1, num_threads=3, seed=0)
+REG = dict(learning_rate=0.03, num_leaves=15, min_data_in_leaf=100, lambda_l2=5.0, cat_smooth=50,
+           cat_l2=20, min_data_per_group=200, max_cat_threshold=16)
