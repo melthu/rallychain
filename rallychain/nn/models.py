@@ -182,11 +182,11 @@ class NextShotNet(nn.Module):
     """Architectures A and C (modules toggled by flags)."""
 
     def __init__(self, d=96, layers=3, kind="transformer", n_players=0, memory=False, drop=0.1,
-                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0):
+                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0, n_ctx=9):
         super().__init__()
-        self.w_land, self.ls = w_land, ls
+        self.w_land, self.ls, self.n_ctx = w_land, ls, n_ctx
         self.stroke = StrokeEmbed(d, p_mask)
-        self.contact = ContactEmbed(d)
+        self.contact = ContactEmbed(d, n_ctx)
         self.start = nn.Parameter(torch.zeros(d))
         self.backbone = Backbone(d, layers, kind=kind, drop=drop, window=window)
         self.use_contact, self.use_pressure = contact, pressure
@@ -208,7 +208,7 @@ class NextShotNet(nn.Module):
     def forward(self, b):
         se_prev = self.stroke(b["prev_cat"], b["prev_num"], b["prev_known"])
         x = torch.where(b["has_prev"].bool().unsqueeze(-1), se_prev, self.start.expand_as(se_prev))
-        ctx = b["ctx"] if self.use_pressure else b["ctx"] * torch.tensor([1.] * 5 + [0.] * 4)
+        ctx = b["ctx"] if self.use_pressure else b["ctx"] * torch.tensor([1.] * 5 + [0.] * 4 + [1.] * (self.n_ctx - 9))
         con_num, con_known, con_cat = b["con_num"], b["con_known"], b["con_cat"]
         if not self.use_contact:
             con_num, con_known, con_cat = con_num * 0, con_known * 0, con_cat * 0

@@ -69,17 +69,24 @@ def _nn(config):
         import run_nn  # noqa: E402
         from rallychain.nn.seq import build_rallies
         torch.set_num_threads(threads)
-        key = (id(d), len(d))
+        cfg = dict(run_nn.CONFIGS[config])
+        key = (id(d), len(d), cfg.get("extra"))
         if key not in _NN_CACHE:
             _NN_CACHE.clear()
-            rs = build_rallies(d)
+            extra = None
+            if cfg.get("extra"):
+                from rallychain.lgbm_fe import nn_extra
+                extra = nn_extra(d, cfg["extra"])
+            rs = build_rallies(d, extra)
             mids = {}
             for r in rs:
                 if r.match not in mids:
                     mids[r.match] = (len(mids), sorted(set(r.hitter) | set(r.opponent))[0])
             _NN_CACHE[key] = (rs, mids)
         rs, mids = _NN_CACHE[key]
-        g, *_ = run_nn.run_fold(run_nn.CONFIGS[config], rs, test_fold, seed, mids)
+        cfg.pop("extra", None)
+        cfg["n_ctx"] = rs[0].ctx.shape[1]
+        g, *_ = run_nn.run_fold(cfg, rs, test_fold, seed, mids)
         lk = ~np.isnan(g["land_true"][:, 0])
         err = np.full(len(g["y"]), np.nan)
         err[lk] = run_nn.land_err(g["land_mean"][lk], g["land_true"][lk]) / 100.0
@@ -167,3 +174,11 @@ Model("lgbm_fe3_leaves31", "g1", _lgbm_fe(_FE3, params=dict(num_leaves=31, min_d
       note="lgbm_fe_frame+rally+memory, num_leaves 31, min_data_in_leaf 60")
 Model("lgbm_fe3_ff5", "g1", _lgbm_fe(_FE3, params=dict(feature_fraction=0.5)), complexity=1.3,
       note="lgbm_fe_frame+rally+memory, feature_fraction 0.5")
+Model("lgbm_fe4_mem2", "g1", _lgbm_fe(_FE3 + ("memory2",)), complexity=1.4,
+      note="lgbm_fe_frame+rally+memory + memory2 (reply mix by exact prev type, recent-8 mix, opponent mix)")
+Model("lgbm_fe5", "g1", _lgbm_fe(_FE3 + ("memory2", "tempo")), complexity=1.5,
+      note="lgbm_fe_frame+rally+memory + memory2 + tempo (tempo allowed by mel Dec 20)")
+Model("nn_C_memory_x", "g1", _nn("C_memory_x"), complexity=3.3,
+      note="C memory transformer + rally counts, match-memory mix, tempo as per-stroke inputs")
+Model("nn_A_x", "g1", _nn("A_x"), complexity=2.3,
+      note="A transformer (no memory module) + rally counts, match-memory mix, tempo inputs")
