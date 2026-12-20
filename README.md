@@ -10,7 +10,7 @@ video, extracts stroke records, and predicts and values shots. Data are ShuttleS
 matches with 5-fold match-level cross-validation, LightGBM with engineered rally, match-memory and
 tempo features predicts the next shot type (18 classes) with NLL 1.246 and 50.4% top-1 accuracy,
 against 1.321 and 47.9% for raw fields. Rally
-outcome is hard to predict: win-probability AUC is 0.547. A perception prototype classifies shot type
+outcome is hard to predict: win-probability AUC is 0.556. A perception prototype classifies shot type
 from geometry with 77.8% top-1 accuracy.
 
 ## 1. Goals
@@ -118,6 +118,7 @@ over that refit.
 | Model | Log loss ↓ | AUC | ECE |
 |---|---|---|---|
 | LightGBM | 0.689 | 0.547 | 0.3% |
+| Trees (ends-now/wins + hazard split) + regularised logistic regression (incumbent) | 0.688 | 0.556 | 0.2% |
 | *Gate* | | ≥ 0.56 | ≤ 2% |
 
 **Other goals.**
