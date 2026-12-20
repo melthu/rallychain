@@ -7,10 +7,10 @@
 We model elite singles badminton at the level of individual shots. The target system reads broadcast
 video, extracts stroke records, and predicts and values shots. Data are ShuttleSet and ShuttleSet22:
 94 matches and about 82k strokes. Fourteen matches are locked for a single final test. On 72 tuning
-matches with 5-fold match-level cross-validation, a blend of a match-memory transformer and LightGBM
-predicts the next shot type (18 classes) with NLL 1.299 and 48.4% top-1 accuracy. The best tree
-baseline scores 1.321 and 47.9%. Engineered features, still under review, reach NLL 1.269. Rally
-outcome is hard to predict: win-probability AUC is 0.547. A perception prototype classifies shot type
+matches with 5-fold match-level cross-validation, LightGBM with engineered rally, match-memory and
+tempo features predicts the next shot type (18 classes) with NLL 1.246 and 50.4% top-1 accuracy,
+against 1.321 and 47.9% for raw fields. Rally
+outcome is hard to predict: win-probability AUC is 0.556. A perception prototype classifies shot type
 from geometry with 77.8% top-1 accuracy.
 
 ## 1. Goals
@@ -76,10 +76,10 @@ Entries marked * are proposed and not yet confirmed.
 | Model | Output | Ground truth | Climbed metric | Gates | Human check |
 |---|---|---|---|---|---|
 | Perception | x̂ and 3D rally from video | x on the same rallies | Stroke F1 (hit time ±3 frames, hitter, type); median landing error must not worsen | ≥ 95% of rallies found; F1 gate after first baseline*; 3D physics checks | 3D replay looks right |
-| 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.299), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
+| 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.246), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
 | 2 Best shot | V(s); Q(s,a) = P(winner) + P(in)·(1 − E[V(s′)]); a* = argmax Q over options with ≥ 5% support | Rally winner (V); DR estimate (a*) | Log loss of V (0.689) | V: AUC ≥ 0.56, ECE ≤ 2%; a*: DR gain ≥ 2 pts, 95% CI > 0 | Advice sound ≥ 70% |
 | 3 Policy | π(a \| s), kept close to professional play | DR estimate; simulated vs real rallies | DR win-rate gain at fixed closeness to pro play* | Simulated stats within 2 pts of real; real-vs-sim AUC ≤ 0.60; gain ≥ 3 pts | Fake spotted ≤ 60% |
-| 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches | Re-identification top-5 of 27 | ≥ 60% (chance 19%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
+| 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches (features residualised on gender, year, dataset) | Re-identification top-5 of 28 | ≥ 60% (chance 18%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
 | 5 Tailored | Models 1–3 with a shrunk per-player adapter | Player's held-out matches | NLL gain vs shared model | Gain > 0 for ≥ 80% of players with ≥ 5 matches; none worse by > 0.01 | Blind A/B |
 | Video gap | NLL(x̂) − NLL(x) for a fixed small model | Real outcomes on every labelled stroke | Not climbed (guardrail) | Next-shot top-1 within 2 pts of x | — |
 
@@ -96,7 +96,7 @@ Entries marked * are proposed and not yet confirmed.
 
 ## 5. Results
 
-The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agrees within 0.004 NLL.
+The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agrees within 0.006 NLL.
 
 **Table 1. Next shot (18 classes).**
 
@@ -104,28 +104,74 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
 |---|---|---|---|---|
 | LightGBM, raw fields at contact | 1.321 | 47.9% | 86.4% | 2.5% |
 | Transformer + match memory | 1.345 | 46.7% | 85.0% | 2.1% |
-| Blend (incumbent) | 1.299 | 48.4% | 86.6% | 1.0% |
-| LightGBM + engineered features (PR #8) | 1.269 | 49.5% | 87.6% | 1.8% |
+| Blend of the two above | 1.299 | 48.4% | 86.6% | 1.0% |
+| LightGBM + hitter frame, rally, match memory | 1.269 | 49.5% | 87.6% | 1.8% |
+| + second memory block, tempo (lgbm_fe5) | 1.246 | 50.4% | 88.3% | 1.5% |
+| lgbm_fe5 + within-match player adapter (Table 4; incumbent)* | 1.229 | 50.9% | 88.7% | 1.6% |
 | *Gate* | ≤ 1.27 | ≥ 50% | ≥ 88% | ≤ 2% |
+
+\* Scored on refits of lgbm_fe5 with nested folds (shared NLL 1.248 on the same rows); gain 0.019
+over that refit.
 
 **Table 2. Rally win probability.**
 
 | Model | Log loss ↓ | AUC | ECE |
 |---|---|---|---|
 | LightGBM | 0.689 | 0.547 | 0.3% |
+| Trees (ends-now/wins + hazard split) + regularised logistic regression (incumbent) | 0.688 | 0.556 | 0.2% |
 | *Gate* | | ≥ 0.56 | ≤ 2% |
 
 **Other goals.**
 
-* **Playstyles:** 27 players fall into 4 style families. Shot choice is stable across matches
-  (split-half r 0.6–0.8).
+* **Playstyles:** 27 players fall into 4 style families (Appendix F). Table 3 scores the profiles
+  on the 72 tuning matches: 28 players with ≥ 2 matches, 100 random match halves.
+
+**Table 3. Playstyle profiles (re-identification from half of a player's matches).**
+
+| Profile | Re-ID top-5 | Split-half r | ARI |
+|---|---|---|---|
+| Gender, year and dataset only (control, no play) | 68.3% | 0.72 | 0.61 |
+| 11 shot-choice and outcome measures (incumbent) | 56.7% | 0.27 | 0.05 |
+| + tempo and court position, learned feature weights | 61.6% | 0.29 | 0.16 |
+| *Gate* | ≥ 60% | ≥ 0.6 | ≥ 0.6 |
+
+  The control row uses the raw protocol and passes two gates without any play data, so every other
+  row is residualised on those three facts. The best candidate gains 4.8 ± 3.6 points (7.1 ± 4.1
+  with tournament-disjoint halves), below the 2 SE accept rule; the incumbent stands.
 * **Perception:** shuttle tracking reaches precision 0.90 and recall 0.85 within 10 px. Shot type
   from geometry reaches 77.8% top-1 given true hits.
-* **Policies and tailoring:** scorers exist, but there are no models yet.
+* **Tailoring:** the shared model (lgbm_fe5) is frozen; adapters add a shrunk offset to its logits.
+  Shrinkage is chosen by inner CV on nested out-of-fold logits, so no fold sees its own labels.
+  Eligible players: ≥ 5 of the 72 tuning matches (10 players).
+
+**Table 4. Next shot tailored to a player (gain = shared NLL − tailored NLL on held-out matches).**
+
+| Adapter | Mean gain | Players gaining | Worst loss |
+|---|---|---|---|
+| Per-player offset learned from the player's other matches | −0.0005 | 37% | 0.002 |
+| Offset learned online from the player's earlier rallies in this match | +0.0143 | 93% | 0.000 |
+| + offset per previous shot type, older rallies down-weighted (incumbent) | +0.0173 | 93% | 0.000 |
+| *Gate* | > 0 | ≥ 80% | ≤ 0.01 |
+
+  Cross-match adaptation does not help: residuals of one player in different matches are slightly
+  anti-correlated (−0.0006 ± 0.0002), against +0.003 for two halves of one match, and the gain with
+  1, 2, 4 or 8 matches seen is −0.0004, −0.0005, −0.0006, −0.0011. The online adapter is causal and
+  learns within the match: gain 0 at rally 1, +0.005 by rallies 7–11, +0.027 after rally 42. Both
+  steps pass the accept rule on splits A and B (5/5 folds). Canary: NLL 1.239 → 1.222, 13 of 14
+  players gain.
+* **Policies:** the scorer exists, but there is no model yet.
 
 ## 6. Discussion
 
-* Next-shot prediction is near its NLL gate, and most of the gain comes from match-level context.
+* Playstyle gates are not met. Most players have 2–4 tuning matches, so a half-profile often rests on
+  one match, and opponent and match conditions dominate it. Shot labels and shuttle speeds also
+  correlate between the two players of a match (r 0.4–0.7 for smash, half smash, clear), which
+  points to match-level conditions or annotation differences.
+
+* Next-shot prediction passes its NLL, top-1, top-3 and ECE gates. The landing gate is not yet
+  measured. Most of the gain comes from match-level context and tempo. Player style, as seen through
+  shot labels, is specific to the match: what transfers is learned from the current match, not from a
+  player's history.
 * Rally outcome is close to chance until the last two strokes. Video features such as shuttle speed
   and height may be required, so best-shot results are preliminary.
 * Perception is the critical dependency. Next steps are a learned hit detector and measuring stroke
@@ -140,6 +186,7 @@ python scripts/eval/selftest.py                                        # scorers
 python scripts/eval/run.py g1 lgbm_contact --splits A B --seeds 0 1 2   # score a model
 python scripts/eval/compare.py g1 <candidate>                          # accept rule
 python scripts/eval/status.py                                          # result tables
+G4_INCUMBENT=style11 python analysis/playstyles/g4_climb.py style11+tempo@diag  # playstyle (G4)
 ```
 
 To add a model, register it in `rallychain/eval/models.py` as `fit_predict(table, test_fold, seed)`.
@@ -628,3 +675,24 @@ player about to hit is on the bottom half; a rotation, not a mirror):
 
 Rules: dev matches only; never the 14 locked test matches or the 8 canary matches
 (`make_g1_batch.py` skips the canary list by default).
+
+## Appendix F. Playstyle climb (Dec 20)
+
+Code: `analysis/playstyles/g4_climb.py`; scorer `score_g4` in `rallychain/eval/scorers.py` (ties
+in distance now count as random, not as hits). Protocol: for each player with ≥ 2 tuning matches,
+matches are split at random into two halves (100 repeats, fixed seeds); a profile is computed per
+half; every feature is regressed on the half's gender, mean year and ShuttleSet22 share (pooled over
+all halves, no player identity) and replaced by its residual. Re-identification compares half A
+with every player's half B in z-scored Euclidean distance. The accept rule treats players as units:
+paired per-player top-5 gain > 2 SE on match halves and > 1 SE on tournament-disjoint halves.
+
+| Idea | Result (match halves; first five rows screened at 20 repeats before residualising) |
+|---|---|
+| Shot-family mix per hitter zone (24 to 101 features), with or without shrinkage to the tour mean | Worse (top-5 46–53%) |
+| Reply mix given the incoming shot | Worse (40–46%) |
+| Choice over expected, expectation from the G1 LightGBM (out of fold) | Invalid: the model learns each player from their other matches, so halves anti-correlate (r < 0) |
+| Choice over expected, leave-player-out count model | Worse (48–55%) |
+| Tempo (time to reply, shuttle speed by shot), base position, handedness proxies | +10.5 ± 3.8 pts raw, but mostly era and gender: +1 pt after residualising |
+| Per-feature weights 1/within-player variance, learned on other players (residualised) | +1 pt alone; +4.8 ± 3.6 pts with tempo (not accepted) |
+| Full Mahalanobis metric (shrunk within-player covariance) | Worse (overfits 21 training players) |
+

@@ -54,6 +54,8 @@ CONFIGS = {
     # Dec 20 hillclimb: C_memory + engineered per-stroke inputs (rallychain/lgbm_fe.py blocks) in ctx
     "C_memory_x": dict(BASE, memory=True, extra=("rally", "memory", "tempo")),
     "A_x": dict(BASE, extra=("rally", "memory", "tempo")),
+    "C_memory_xs_loop": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True,
+                             layers=1, loops=3),
     "C_memory_xs": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True),
     "C_players_memory": dict(BASE, players=True, memory=True),
     "C_gru_players": dict(BASE, kind="gru", players=True),
@@ -124,7 +126,7 @@ def build_model(cfg, n_players, fit_rs, match_ids, pids, seed):
                            window=cfg.get("window"), contact=cfg.get("contact", True),
                            pressure=cfg.get("pressure", True), drop=cfg.get("drop", 0.1),
                            p_mask=cfg.get("p_mask", 0.1), w_land=cfg.get("w_land", 1.0), ls=cfg.get("ls", 0.0),
-                           n_ctx=cfg.get("n_ctx", 9), extra_skip=cfg.get("extra_skip", False))
+                           n_ctx=cfg.get("n_ctx", 9), extra_skip=cfg.get("extra_skip", False), loops=cfg.get("loops", 1))
     ae = StrokeAE(d=96, zdim=32, vq=cfg.get("vq", 0))
     ep = cfg.get("pretrain", 15)
     if ep:  # stage 1: masked stroke autoencoder on the fold's training strokes only

@@ -86,6 +86,27 @@ def vmem_block(d: pd.DataFrame, a: float = 4.0) -> pd.DataFrame:
     return X
 
 
+def stretch_block(d: pd.DataFrame, g) -> pd.DataFrame:
+    """How stretched each player is at contact: distance from their position to the contact point
+    over the incoming flight time (frames, / match median gap). Own now, the opponent's at the
+    stroke they just hit (lag 1), own at the previous own stroke (lag 2)."""
+    X = pd.DataFrame(index=d.index)
+    tb = tempo_block(d, g)
+    dist = d.dist_to_contact * 0.0203  # metres
+    t1 = tb.tempo1.clip(0.3, 3)
+    X["st_dist_m"] = dist
+    X["st_speed"] = dist / t1
+    X["st_lat_off"] = (d.c_lat - d.player_location_lat).abs()
+    X["st_dep_off"] = d.c_dep - d.player_location_dep
+    X["st_opp_from_base"] = d.opponent_location_dep.abs() * -1 + 0  # depth of opponent (hitter frame, negative half)
+    X["st_opp_off_centre"] = d.opponent_location_lat.abs()
+    for k, nm in ((1, "opp"), (2, "own")):
+        X[f"st_speed_{nm}"] = X.st_speed.groupby(d.rally_id).shift(k)
+        X[f"st_dist_{nm}"] = X.st_dist_m.groupby(d.rally_id).shift(k)
+    X["st_speed_diff"] = X.st_speed - X.st_speed_opp
+    return X
+
+
 def build_value_fe(d: pd.DataFrame, blocks=()) -> pd.DataFrame:
     parts = [design(d, STATE)]
     g = d.groupby("rally_id", sort=False)
@@ -97,6 +118,10 @@ def build_value_fe(d: pd.DataFrame, blocks=()) -> pd.DataFrame:
         parts.append(tempo_block(d, g).drop(columns=[]))
     if "vmem" in blocks:
         parts.append(vmem_block(d))
+    if "stretch" in blocks:
+        parts.append(stretch_block(d, g))
+    if "vmemlite" in blocks:
+        parts.append(vmem_block(d, a=20.0)[["vm_pts_share"]].rename(columns={"vm_pts_share": "vm_pts_share20"}))
     if "serve" in blocks:
         parts.append(pd.DataFrame({"hitter_serves": (d.ball_round % 2 == 1).astype(float)}, index=d.index))
     X = pd.concat(parts, axis=1)

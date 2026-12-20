@@ -156,8 +156,11 @@ def score_g4(prof_a, prof_b, players, clusters_a=None, clusters_b=None):
     zb = (prof_b - prof_a.mean(0)) / (prof_a.std(0) + 1e-9)
     r = [pearsonr(za[:, j], zb[:, j])[0] for j in range(za.shape[1]) if za[:, j].std() > 0 and zb[:, j].std() > 0]
     D = ((za[:, None, :] - zb[None, :, :]) ** 2).sum(-1)  # player i half A vs every player's half B
-    rank = (D < D[np.arange(len(D)), np.arange(len(D))][:, None]).sum(1)  # 0 = re-identified first
-    o = {"n": int(len(players)), "split_half_r": float(np.median(r)), "reid_top5": float((rank < 5).mean())}
+    own = np.diag(D)[:, None]
+    lt = (D < own - 1e-12).sum(1)  # players strictly closer than the true match
+    eq = (np.abs(D - own) <= 1e-12).sum(1) - 1  # ties are broken at random (expected hit), never free wins
+    top5 = np.clip((5 - lt) / (eq + 1), 0, 1)
+    o = {"n": int(len(players)), "split_half_r": float(np.median(r)), "reid_top5": float(top5.mean())}
     if clusters_a is not None:
         from sklearn.metrics import adjusted_rand_score
         o["ari"] = float(adjusted_rand_score(clusters_a, clusters_b))
