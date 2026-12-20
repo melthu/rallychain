@@ -56,6 +56,7 @@ CONFIGS = {
     "A_x": dict(BASE, extra=("rally", "memory", "tempo")),
     "C_memory_xs_loop": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True,
                              layers=1, loops=3),
+    "C_memory_xs_land3": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True, w_land=3.0),
     "C_memory_xs": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True),
     "C_players_memory": dict(BASE, players=True, memory=True),
     "C_gru_players": dict(BASE, kind="gru", players=True),
