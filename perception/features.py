@@ -65,7 +65,9 @@ def run(match, keep_video=False):
         lab_fps = 30.0 if g.source.iloc[0] == 'ShuttleSet22' else 25.0
         # label frame numbers are at the labelled video's rate; downloads may differ
         import align
-        shift, sc, sc0 = align.coarse(vid, g.frame_num.values / lab_fps)
+        # label fps is not reliable from the source name alone (some ShuttleSet uploads are labelled at 30): keep the better fit
+        tries = [(align.coarse(vid, g.frame_num.values / lf), lf) for lf in sorted({lab_fps, 25.0, 30.0})]
+        (shift, sc, sc0), lab_fps = max(tries, key=lambda t: t[0][1] - (1e-3 if t[1] != lab_fps else 0))
         if sc0 >= sc - 0.02: shift = 0      # keep the labelled clock unless a shift is clearly better
         open(f'{W_}/align.txt', 'w').write(f'coarse_shift_s {shift} score {sc:.3f} score_at_0 {sc0:.3f}')
         if max(sc, sc0) < 0.8: raise SystemExit(f'alignment failed: court-view score {max(sc, sc0):.2f}')
