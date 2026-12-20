@@ -77,6 +77,24 @@ def score_g1(P, y, fold, land_err_m=None):
     return {"overall": _g1(**kw), "per_fold": _per_fold(_g1, fold, **kw)}
 
 
+# ---------- G1b rally end (outcome of a shot) ----------
+
+def _g1b(P, y):
+    P = np.clip(P, 1e-12, 1); P = P / P.sum(1, keepdims=True)
+    end = (y > 0).astype(float); pend = 1 - P[:, 0]
+    return {"n": int(len(y)),
+            "logloss": float(-np.log(P[np.arange(len(y)), y]).mean()),
+            "ece": multiclass_ece(P, y),
+            "end_ece": binary_ece(pend, end),
+            "end_auc": auc(pend, end),
+            "end_logloss": float(-(end * np.log(np.clip(pend, 1e-6, 1)) + (1 - end) * np.log(np.clip(1 - pend, 1e-6, 1))).mean())}
+
+
+def score_g1b(P, y, fold):
+    """P (N,4) over continue / winner / out / net, y (N,) true outcome, fold (N,)."""
+    return {"overall": _g1b(P, y), "per_fold": _per_fold(_g1b, fold, P=P, y=y)}
+
+
 # ---------- G2 rally win probability ----------
 
 def _g2(p, y):
@@ -209,7 +227,7 @@ def score_g6(pred, gold, tol=3):
     return out
 
 
-SCORERS = {"g1": score_g1, "g2": score_g2, "g3": score_g3, "g4": score_g4, "g5": score_g5, "g6": score_g6}
+SCORERS = {"g1": score_g1, "g1b": score_g1b, "g2": score_g2, "g3": score_g3, "g4": score_g4, "g5": score_g5, "g6": score_g6}
 
 
 # ---------- gates ----------

@@ -165,6 +165,9 @@ def goal_table(goal: str, split: str | None = None, canary: bool = False) -> pd.
         d = pd.concat([d, canary_strokes()], ignore_index=True)
     if goal == "g1":
         return d
+    if goal == "g1b":
+        from rallychain.sim.end_model import end_table
+        return end_table(d)
     if goal == "g2":
         from rallychain.value import load_value_table
         return load_value_table(d)
@@ -300,3 +303,78 @@ Model("lgbm_fe5_pl50", "g1", _lgbm_fe(_FE5, player=50), complexity=1.6,
       note="lgbm_fe5 + shrunk player effect, tau 50")
 Model("nn_C_memory_xs", "g1", _nn("C_memory_xs"), complexity=3.4,
       note="C memory transformer + rally/memory/memory2/tempo inputs in ctx AND a skip MLP straight to the output state")
+
+
+# ---------- G1b rally end / outcome (Dec 20, rallychain/sim/end_model.py) ----------
+
+def _end_freq(d, test_fold, seed, threads):
+    """P(outcome | shot type, serve or not), add-1 smoothed: the no-state baseline."""
+    from rallychain.sim.end_model import N_OUT
+    t = d[d.is_end_target]
+    key = t.y.to_numpy() * 2 + (t.ball_round == 1).to_numpy()
+    tr, te = (t.fold != test_fold).to_numpy(), (t.fold == test_fold).to_numpy()
+    C = np.ones((40, N_OUT)); np.add.at(C, (key[tr], t.o.to_numpy()[tr]), 1)
+    P = (C / C.sum(1, keepdims=True))[key[te]]
+    return {"idx": t.index.to_numpy()[te], "y": t.o.to_numpy()[te], "P": P}
+
+
+END_PARAMS = dict(objective="multiclass", num_class=4, learning_rate=0.03, num_leaves=15,
+                  min_data_in_leaf=100, feature_fraction=0.8, bagging_fraction=0.8, bagging_freq=1,
+                  lambda_l2=5.0, cat_smooth=50, cat_l2=20, min_data_per_group=200, max_cat_threshold=16,
+                  verbose=-1)
+
+
+def end_design(d, blocks, extra=None):
+    """fe features of each stroke's contact state + the shot played (categorical)."""
+    from rallychain.lgbm_fe import build_fe
+    from rallychain.sim.end_model import shot_now
+    key = ("end", id(d), len(d), tuple(blocks), extra)
+    if key not in _FE_CACHE:
+        _FE_CACHE.clear()
+        X = build_fe(d, blocks, "contact", 3)
+        X["shot_now"] = shot_now(d.y)
+        if extra:
+            from rallychain.sim import end_feats
+            X = pd.concat([X, end_feats.build(d, extra)], axis=1)
+        _FE_CACHE[key] = X
+    return _FE_CACHE[key]
+
+
+def _end_lgbm(blocks, params=None, drop_ids=False, extra=None):
+    def fn(d, test_fold, seed, threads):
+        import lightgbm as lgb
+        prm = dict(END_PARAMS, **(params or {}), seed=seed, num_threads=threads)
+        X = end_design(d, blocks, extra)
+        t = d[d.is_end_target]
+        X = X.loc[t.index]
+        if drop_ids:
+            X = X.drop(columns=["hitter", "opponent"])
+        y, fold, matches = t.o.to_numpy(), t.fold.to_numpy(), t.match.to_numpy()
+        tr, te = fold != test_fold, fold == test_fold
+        es = np.isin(matches, list(_inner_es(matches[tr], test_fold))) & tr
+        fit = tr & ~es
+        b = lgb.train(prm, lgb.Dataset(X[fit], y[fit]), 4000, valid_sets=[lgb.Dataset(X[es], y[es])],
+                      callbacks=[lgb.early_stopping(50, verbose=False)])
+        return {"idx": t.index.to_numpy()[te], "y": y[te], "P": b.predict(X[te], num_iteration=b.best_iteration)}
+    return fn
+
+
+def end_model(blocks=(), params=None, drop_ids=False, extra=None, tag=""):
+    name = "end_lgbm_" + ("+".join(blocks) or "contact") + ("_noid" if drop_ids else "") + \
+        (("+" + extra) if extra else "") + tag
+    if name not in REGISTRY:
+        Model(name, "g1b", _end_lgbm(blocks, params, drop_ids, extra),
+              complexity=1 + 0.1 * len(blocks) + (0.1 if extra else 0) + (0.05 if params else 0),
+              note=f"rally-end LightGBM: contact fields + blocks {blocks} + shot played; extra {extra}; {params or ''}")
+    return name
+
+
+Model("end_freq", "g1b", _end_freq, complexity=0.5, note="P(outcome | shot type, serve?) frequencies")
+end_model(())
+end_model(_FE5)
+end_model(_FE5, drop_ids=True)
+end_model(_FE5, extra="omem")
+end_model(_FE5, extra="geo")
+end_model(_FE5, extra="omem.geo")
+end_model(_FE5, params=dict(num_leaves=7, min_data_in_leaf=200), tag="_small")
+end_model(_FE5, params=dict(num_leaves=31, min_data_in_leaf=60), tag="_big")

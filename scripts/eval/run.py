@@ -26,6 +26,8 @@ PRED = {"g1": "P", "g2": "p"}
 def score(goal, out):
     if goal == "g1":
         return SCORERS[goal](out["P"], out["y"], out["fold"], out.get("land_err_m"))
+    if goal == "g1b":
+        return SCORERS[goal](out["P"], out["y"], out["fold"])
     return SCORERS[goal](out["p"], out["y"], out["fold"], to_end=out.get("to_end"))
 
 
