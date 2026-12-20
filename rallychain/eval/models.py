@@ -124,7 +124,7 @@ def _lgbm_fe(blocks, params=None, n_lags=3, player=0):
         from rallychain.data import N_TYPES
         from rallychain.lgbm_features import PARAMS, REG
         from rallychain.lgbm_fe import build_fe
-        prm = dict(PARAMS, **REG, **(params or {}), seed=seed, num_threads=threads)
+        prm = {**PARAMS, **REG, **(params or {}), "seed": seed, "num_threads": threads}
         key = (id(d), len(d), tuple(blocks), n_lags)
         if key not in _FE_CACHE:
             _FE_CACHE.clear()
@@ -192,3 +192,17 @@ Model("lgbm_fe5_pl50", "g1", _lgbm_fe(_FE5, player=50), complexity=1.6,
       note="lgbm_fe5 + shrunk player effect, tau 50")
 Model("nn_C_memory_xs", "g1", _nn("C_memory_xs"), complexity=3.4,
       note="C memory transformer + rally/memory/memory2/tempo inputs in ctx AND a skip MLP straight to the output state")
+Model("nn_C_memory_xs_loop", "g1", _nn("C_memory_xs_loop"), complexity=3.2,
+      note="nn_C_memory_xs with one shared transformer layer looped 3 times (literature review)")
+Model("lgbm_fe5_lr015", "g1", _lgbm_fe(_FE5, params=dict(learning_rate=0.015)), complexity=1.5,
+      note="lgbm_fe5, learning rate 0.015")
+Model("lgbm_fe5_leaves7", "g1", _lgbm_fe(_FE5, params=dict(num_leaves=7, min_data_in_leaf=150)), complexity=1.5,
+      note="lgbm_fe5, num_leaves 7, min_data_in_leaf 150")
+Model("lgbm_fe5_ff6", "g1", _lgbm_fe(_FE5, params=dict(feature_fraction=0.6, lambda_l2=10.0)), complexity=1.5,
+      note="lgbm_fe5, feature_fraction 0.6, lambda_l2 10")
+Model("lgbm_fe5_lags2", "g1", _lgbm_fe(_FE5, n_lags=2), complexity=1.45,
+      note="lgbm_fe5 with 2 lags (literature: history saturates)")
+Model("lgbm_fe5_ff5", "g1", _lgbm_fe(_FE5, params=dict(feature_fraction=0.5)), complexity=1.5,
+      note="lgbm_fe5, feature_fraction 0.5")
+Model("lgbm_fe5_tuned", "g1", _lgbm_fe(_FE5, params=dict(learning_rate=0.015, feature_fraction=0.6, lambda_l2=10.0), n_lags=2),
+      complexity=1.45, note="lgbm_fe5 with 2 lags, learning rate 0.015, feature_fraction 0.6, lambda_l2 10")
