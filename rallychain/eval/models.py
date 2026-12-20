@@ -90,7 +90,8 @@ def _nn(config):
         lk = ~np.isnan(g["land_true"][:, 0])
         err = np.full(len(g["y"]), np.nan)
         err[lk] = run_nn.land_err(g["land_mean"][lk], g["land_true"][lk]) / 100.0
-        return {"idx": g["idx"], "y": g["y"], "P": g["P"], "land_err_m": err}
+        return {"idx": g["idx"], "y": g["y"], "P": g["P"], "land_err_m": err, "land_mix": g["land_mix"],
+                "land_true": g["land_true"].astype(np.float32)}
     return fn
 
 
@@ -457,3 +458,5 @@ Model("lgbm_fe5_ff5", "g1", _lgbm_fe(_FE5, params=dict(feature_fraction=0.5)), c
       note="lgbm_fe5, feature_fraction 0.5")
 Model("lgbm_fe5_tuned", "g1", _lgbm_fe(_FE5, params=dict(learning_rate=0.015, feature_fraction=0.6, lambda_l2=10.0), n_lags=2),
       complexity=1.45, note="lgbm_fe5 with 2 lags, learning rate 0.015, feature_fraction 0.6, lambda_l2 10")
+Model("nn_C_memory_xs_land3", "g1", _nn("C_memory_xs_land3"), complexity=3.4,
+      note="nn_C_memory_xs with landing loss weight 3 (was 1), for the landing gate")

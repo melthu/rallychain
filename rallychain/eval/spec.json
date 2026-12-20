@@ -35,7 +35,8 @@
         {
           "metric": "landing_median_m",
           "op": "<=",
-          "value": 1.4
+          "value": 2.0,
+          "note": "end to end (full prediction). mel Dec 20: 2.0 m for shot-record models; 1.40 m returns once video features exist"
         },
         {
           "metric": "ece",
