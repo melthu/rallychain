@@ -167,3 +167,111 @@ Model("lgbm_fe3_leaves31", "g1", _lgbm_fe(_FE3, params=dict(num_leaves=31, min_d
       note="lgbm_fe_frame+rally+memory, num_leaves 31, min_data_in_leaf 60")
 Model("lgbm_fe3_ff5", "g1", _lgbm_fe(_FE3, params=dict(feature_fraction=0.5)), complexity=1.3,
       note="lgbm_fe_frame+rally+memory, feature_fraction 0.5")
+
+
+# ---------- G2 hillclimb (Dec 20): engineered blocks, rallychain/value_fe.py ----------
+_VFE_CACHE: dict = {}
+VP_FE = dict(n_estimators=400, learning_rate=0.01, num_leaves=7, min_child_samples=500,
+             subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=5.0, verbose=-1)
+
+
+def _value_fe(blocks, params=None):
+    def fn(d, test_fold, seed, threads):
+        import lightgbm as lgb
+        from rallychain.value_fe import build_value_fe
+        key = (id(d), len(d), tuple(blocks))
+        if key not in _VFE_CACHE:
+            _VFE_CACHE.clear()
+            _VFE_CACHE[key] = build_value_fe(d, blocks)
+        X = _VFE_CACHE[key]
+        tr, te = (d.fold != test_fold).to_numpy(), (d.fold == test_fold).to_numpy()
+        prm = dict(VP_FE, **(params or {}))
+        M = lgb.LGBMClassifier(**prm, random_state=seed, n_jobs=threads).fit(X[tr], d.win.to_numpy()[tr])
+        return {"idx": d.index.to_numpy()[te], "y": d.win.to_numpy()[te], "p": M.predict_proba(X[te])[:, 1],
+                "to_end": d.to_end.to_numpy()[te]}
+    return fn
+
+
+def value_fe_model(blocks, params=None, tag=""):
+    name = "value_fe_" + "+".join(blocks) + tag
+    if name not in REGISTRY:
+        Model(name, "g2", _value_fe(blocks, params), complexity=1 + 0.1 * len(blocks) + (0.05 if params else 0),
+              note=f"value LightGBM + blocks {blocks} {params or ''} (rallychain/value_fe.py)")
+    return name
+
+
+for _b in [("frame",), ("rally",), ("tempo",), ("vmem",), ("serve",)]:
+    value_fe_model(_b)
+
+
+def _value_hazard(blocks, mode="split", params=None):
+    """V = h*w + (1-h)*c with h = P(rally ends on this stroke), w = P(hitter wins | ends now),
+    c = P(hitter wins | rally goes on). mode 'split' = three binary models; 'multi' = one 4-class
+    model over (ends now?, hitter wins?)."""
+    def fn(d, test_fold, seed, threads):
+        import lightgbm as lgb
+        from rallychain.value_fe import build_value_fe
+        key = (id(d), len(d), tuple(blocks))
+        if key not in _VFE_CACHE:
+            _VFE_CACHE.clear()
+            _VFE_CACHE[key] = build_value_fe(d, blocks)
+        X = _VFE_CACHE[key]
+        tr, te = (d.fold != test_fold).to_numpy(), (d.fold == test_fold).to_numpy()
+        win, last = d.win.to_numpy(), d.is_last.to_numpy()
+        prm = dict(VP_FE, **(params or {}))
+        mk = lambda: lgb.LGBMClassifier(**prm, random_state=seed, n_jobs=threads)
+        if mode == "multi":
+            yk = 2 * last.astype(int) + win
+            P = mk().fit(X[tr], yk[tr]).predict_proba(X[te])
+            p = P[:, 1] + P[:, 3]
+        else:
+            h = mk().fit(X[tr], last[tr]).predict_proba(X[te])[:, 1]
+            w = mk().fit(X[tr & last], win[tr & last]).predict_proba(X[te])[:, 1]
+            c = mk().fit(X[tr & ~last], win[tr & ~last]).predict_proba(X[te])[:, 1]
+            p = h * w + (1 - h) * c
+        return {"idx": d.index.to_numpy()[te], "y": win[te], "p": p, "to_end": d.to_end.to_numpy()[te]}
+    return fn
+
+
+def value_hazard_model(blocks=(), mode="split", params=None, tag=""):
+    name = f"value_hz{mode}_" + ("+".join(blocks) or "base") + tag
+    if name not in REGISTRY:
+        Model(name, "g2", _value_hazard(blocks, mode, params), complexity=1.5 + 0.1 * len(blocks),
+              note=f"hazard-decomposed V ({mode}) + blocks {blocks} {params or ''}")
+    return name
+
+
+for _m in ("split", "multi"):
+    for _b in [(), ("frame", "rally", "tempo")]:
+        value_hazard_model(_b, _m)
+
+
+def _value_str(blocks, C=0.05, mode="plain"):
+    """value_fe + cross-fitted Bradley-Terry strength gap (hitter minus opponent)."""
+    def fn(d, test_fold, seed, threads):
+        import warnings
+        import lightgbm as lgb
+        from rallychain.value_fe import build_value_fe, strength_feature
+        warnings.filterwarnings("ignore", category=FutureWarning)
+        key = (id(d), len(d), tuple(blocks))
+        if key not in _VFE_CACHE:
+            _VFE_CACHE.clear()
+            _VFE_CACHE[key] = build_value_fe(d, blocks)
+        X = _VFE_CACHE[key].copy()
+        tr, te = (d.fold != test_fold).to_numpy(), (d.fold == test_fold).to_numpy()
+        X["bt_gap"] = strength_feature(d, tr, te, C, seed=seed)
+        win, last = d.win.to_numpy(), d.is_last.to_numpy()
+        mk = lambda: lgb.LGBMClassifier(**VP_FE, random_state=seed, n_jobs=threads)
+        if mode == "multi":
+            P = mk().fit(X[tr], (2 * last.astype(int) + win)[tr]).predict_proba(X[te])
+            p = P[:, 1] + P[:, 3]
+        else:
+            p = mk().fit(X[tr], win[tr]).predict_proba(X[te])[:, 1]
+        return {"idx": d.index.to_numpy()[te], "y": win[te], "p": p, "to_end": d.to_end.to_numpy()[te]}
+    return fn
+
+
+for _b, _m in [((), "plain"), (("frame", "rally", "tempo"), "multi")]:
+    for _C in (0.01, 0.05):
+        _n = f"value_bt{_C}_{_m}_" + ("+".join(_b) or "base")
+        Model(_n, "g2", _value_str(_b, _C, _m), complexity=1.6 + 0.1 * len(_b), note=f"BT strength C={_C} {_m} {_b}")
