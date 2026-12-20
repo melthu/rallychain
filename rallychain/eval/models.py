@@ -334,3 +334,9 @@ Model("value_ens_lr001", "g2", _value_ens(use_lr=True, lr_C=0.001), complexity=2
 Model("value_ens_lrvmem", "g2", _value_ens(use_lr=True, lr_C=0.001, lr_weight=0.5,
                                            lr_blocks=("frame", "rally", "tempo", "stretch", "vmem")),
       complexity=2.8, note="trees (4-class + hazard) averaged, then 50/50 with a logistic regression that also sees match memory of outcomes (vmem)")
+Model("value_ens_lrvlite", "g2", _value_ens(use_lr=True, lr_C=0.001,
+                                            lr_blocks=("frame", "rally", "tempo", "stretch", "vmemlite")),
+      complexity=2.75, note="value_ens_lr001 with the logistic member also seeing one match-memory feature: hitter's point share so far, shrunk to .5 with 20 pseudo-rallies")
+Model("value_ens_lrvmem3", "g2", _value_ens(use_lr=True, lr_C=0.001,
+                                           lr_blocks=("frame", "rally", "tempo", "stretch", "vmem")),
+      complexity=2.8, note="value_ens_lr001 with full vmem in the logistic member, equal 1/3 weights")

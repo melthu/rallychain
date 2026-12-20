@@ -120,6 +120,8 @@ def build_value_fe(d: pd.DataFrame, blocks=()) -> pd.DataFrame:
         parts.append(vmem_block(d))
     if "stretch" in blocks:
         parts.append(stretch_block(d, g))
+    if "vmemlite" in blocks:
+        parts.append(vmem_block(d, a=20.0)[["vm_pts_share"]].rename(columns={"vm_pts_share": "vm_pts_share20"}))
     if "serve" in blocks:
         parts.append(pd.DataFrame({"hitter_serves": (d.ball_round % 2 == 1).astype(float)}, index=d.index))
     X = pd.concat(parts, axis=1)
