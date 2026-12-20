@@ -27,13 +27,17 @@ def offset(video, gold_seconds, search=900):
     return best[1], best[0], sc0
 
 def coarse(video, gold_seconds, search=900, k=10):
-    """Court view = biggest of k clusters of 64x36 1-fps thumbnails. Returns (shift_s, score, score_at_0)."""
-    T = thumbs(video, 64, 36); km = KMeans(k, n_init=4, random_state=0).fit(T); ok = km.labels_ == np.bincount(km.labels_).argmax()
-    gs = np.asarray(gold_seconds); n = len(ok)
-    def sc(s):
-        t = np.round(gs + s).astype(int); i = (t >= 0) & (t < n); return ok[t[i]].sum() / len(gs)
-    res = [(sc(s), s) for s in range(-search, search + 1)]; best = max(res)
-    return best[1], best[0], sc(0)
+    """Court view = whichever of the 4 biggest k-means clusters (64x36 1-fps thumbnails) best explains the gold stroke times.
+    Returns (shift_s, score, score_at_0) for that cluster."""
+    T = thumbs(video, 64, 36); km = KMeans(k, n_init=4, random_state=0).fit(T)
+    gs = np.asarray(gold_seconds); n = len(T); best = None
+    for c in np.argsort(-np.bincount(km.labels_))[:4]:
+        ok = km.labels_ == c
+        def sc(s):
+            t = np.round(gs + s).astype(int); i = (t >= 0) & (t < n); return ok[t[i]].sum() / len(gs)
+        r = max((sc(s), s) for s in range(-search, search + 1))
+        if best is None or r[0] > best[0]: best = (r[0], r[1], sc(0))
+    return best[1], best[0], best[2]
 
 def fine(turn, src_frames, gold_frames, search=45):
     """turn: per-frame shuttle direction-change magnitude on the cut clip; src_frames: source frame of each clip frame;
