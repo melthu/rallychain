@@ -1,0 +1,17 @@
+y,policy_in_sim,pros
+smash,0.3103,0.0776
+push,0.2758,0.0729
+net,0.1576,0.1946
+cross net,0.0507,0.0295
+net kill,0.046,0.0145
+drive,0.0424,0.0183
+defensive return drive,0.0347,0.0112
+short return,0.025,0.1144
+lift,0.017,0.1762
+long return,0.013,0.0116
+half smash,0.0082,0.0524
+drop,0.0078,0.077
+clear,0.0056,0.1005
+back-court drive,0.0056,0.015
+passive drop,0.0005,0.0331
+driven flight,0.0,0.0012
