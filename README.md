@@ -35,10 +35,10 @@ homography. Fields that leak the target are removed (Appendix B).
 ```
  video ──► perception ──► stroke records x̂ / 3D rally ──► game models (goals 1–5)
                                ▲
-          ShuttleSet labels ───┘ gold records x
+          ShuttleSet labels x ─┘
 ```
 
-Game models train on gold records x. Perception produces x̂. The gap between game-model scores on x̂
+Game models train on ShuttleSet labels x. Perception produces x̂ from video. The gap between game-model scores on x̂
 and on x is tracked as a guardrail.
 
 * **Next shot.** Inputs are the previous strokes and the state at contact, in the hitter's frame.
