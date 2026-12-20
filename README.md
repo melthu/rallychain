@@ -18,7 +18,7 @@ with a paired accept rule for every change. On next-shot type prediction (18 cla
 match-memory transformer and gradient-boosted trees reaches a negative log-likelihood (NLL) of 1.299 and 48.4% top-1
 accuracy, against 1.321 and 47.9% for the strongest tree baseline. In an ongoing hillclimb,
 engineered features bring NLL to 1.269 (49.5% top-1). Rally-outcome prediction is much harder: a
-calibrated win-probability model reaches only AUC 0.547, and most of the signal sits in the last
+calibrated win-probability model reaches only AUC 0.556, and most of the signal sits in the last
 two strokes of a rally. A perception prototype recovers court geometry, the shuttle track and hits
 from broadcast footage, and assigns shot types from geometry with 77.8% top-1 accuracy given true
 hits.
@@ -110,6 +110,7 @@ NLL.
 | Model | Log loss ↓ | AUC | AUC ≥ 2 strokes from the end | ECE |
 |---|---|---|---|---|
 | LightGBM | 0.6894 | 0.547 | 0.531 | 0.3% |
+| Trees (4-class ends-now/wins + hazard split) + regularised logistic regression (PR #11, incumbent) | 0.6879 | 0.556 | 0.537 | 0.2% |
 | *Gate* | | ≥ 0.56 | | ≤ 2% |
 
 **Other goals.** For playstyles (goal 4), a first pass over 27 players with 900+ shots finds four

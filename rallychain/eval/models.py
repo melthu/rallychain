@@ -275,3 +275,62 @@ for _b, _m in [((), "plain"), (("frame", "rally", "tempo"), "multi")]:
     for _C in (0.01, 0.05):
         _n = f"value_bt{_C}_{_m}_" + ("+".join(_b) or "base")
         Model(_n, "g2", _value_str(_b, _C, _m), complexity=1.6 + 0.1 * len(_b), note=f"BT strength C={_C} {_m} {_b}")
+
+
+def _value_ens(blocks=("frame", "rally", "tempo", "stretch"), n_bag=3, use_lr=False, lr_C=0.01,
+              lr_blocks=None, lr_weight=None):
+    """Average of (a) the 4-class (ends now?, wins?) model bagged over n_bag sub-seeds and
+    (b) the hazard split h*w + (1-h)*c with more capacity for h and w; optionally (c) a logistic
+    regression on the same features (median-imputed, standardised)."""
+    def fn(d, test_fold, seed, threads):
+        import lightgbm as lgb
+        from rallychain.value_fe import build_value_fe
+        key = (id(d), len(d), tuple(blocks))
+        if key not in _VFE_CACHE:
+            _VFE_CACHE.clear()
+            _VFE_CACHE[key] = build_value_fe(d, blocks)
+        X = _VFE_CACHE[key]
+        tr, te = (d.fold != test_fold).to_numpy(), (d.fold == test_fold).to_numpy()
+        win, last = d.win.to_numpy(), d.is_last.to_numpy()
+        yk = 2 * last.astype(int) + win
+        B = dict(subsample=0.8, subsample_freq=1, colsample_bytree=0.8, reg_lambda=5.0, verbose=-1, n_jobs=threads)
+        R = dict(n_estimators=400, learning_rate=0.01, num_leaves=7, min_child_samples=500)
+        M = dict(n_estimators=400, learning_rate=0.02, num_leaves=15, min_child_samples=200)
+        ps = []
+        for b in range(n_bag):
+            Q = lgb.LGBMClassifier(**B, **R, random_state=seed * 100 + b).fit(X[tr], yk[tr]).predict_proba(X[te])
+            ps.append(Q[:, 1] + Q[:, 3])
+        p4 = np.mean(ps, 0)
+        h = lgb.LGBMClassifier(**B, **M, random_state=seed).fit(X[tr], last[tr]).predict_proba(X[te])[:, 1]
+        w = lgb.LGBMClassifier(**B, **M, random_state=seed).fit(X[tr & last], win[tr & last]).predict_proba(X[te])[:, 1]
+        c = lgb.LGBMClassifier(**B, **R, random_state=seed).fit(X[tr & ~last], win[tr & ~last]).predict_proba(X[te])[:, 1]
+        parts = [p4, h * w + (1 - h) * c]
+        if use_lr:
+            from sklearn.linear_model import LogisticRegression
+            from sklearn.pipeline import make_pipeline
+            from sklearn.impute import SimpleImputer
+            from sklearn.preprocessing import StandardScaler
+            Xn = X.copy() if lr_blocks is None else build_value_fe(d, lr_blocks)
+            for col in Xn.columns:
+                if str(Xn[col].dtype) == "category":
+                    Xn[col] = Xn[col].cat.codes.astype(float)
+            Xn = pd.get_dummies(Xn, columns=[c_ for c_ in ("prev1", "prev2", "prev3") if c_ in Xn], dtype=float)
+            lr = make_pipeline(SimpleImputer(strategy="median", add_indicator=True), StandardScaler(),
+                               LogisticRegression(C=lr_C, max_iter=3000))
+            parts.append(lr.fit(Xn[tr], win[tr]).predict_proba(Xn[te])[:, 1])
+        p = np.mean(parts, 0)
+        if use_lr and lr_weight is not None:
+            p = (1 - lr_weight) * np.mean(parts[:2], 0) + lr_weight * parts[2]
+        return {"idx": d.index.to_numpy()[te], "y": win[te], "p": p, "to_end": d.to_end.to_numpy()[te]}
+    return fn
+
+
+Model("value_ens", "g2", _value_ens(), complexity=2.5,
+      note="mean of bagged 4-class V and hazard-split V; blocks frame+rally+tempo+stretch")
+Model("value_ens_lr", "g2", _value_ens(use_lr=True), complexity=2.7,
+      note="value_ens + logistic regression member")
+Model("value_ens_lr001", "g2", _value_ens(use_lr=True, lr_C=0.001), complexity=2.7,
+      note="value_ens + logistic regression member (C=0.001), equal-weight mean of 3 members")
+Model("value_ens_lrvmem", "g2", _value_ens(use_lr=True, lr_C=0.001, lr_weight=0.5,
+                                           lr_blocks=("frame", "rally", "tempo", "stretch", "vmem")),
+      complexity=2.8, note="trees (4-class + hazard) averaged, then 50/50 with a logistic regression that also sees match memory of outcomes (vmem)")
