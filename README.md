@@ -48,17 +48,51 @@ and on x is tracked as a guardrail.
 
 ## 4. Evaluation
 
-The eval board is canonical: https://claude.ai/artifact/YJQfnW9dbtnALT8Ts1BtBs
+### 4.1 Splits
 
 ```
- 94 matches ─┬─ 14 test    locked; scored once
+ 94 matches ─┬─ 14 test    locked; scored once, at the end (13 have video)
              ├─  8 canary  outside CV; checked every 10 accepted changes
              └─ 72 tuning  5 folds by match; split A (reported), split B (confirmation)
 ```
 
-A change is accepted if its paired per-fold gain exceeds 2 SE and holds on ≥ 4 of 5 folds on split A,
-and exceeds 1 SE on split B. Each gain is averaged over 3 seeds. Configuration lives in
-`rallychain/eval/spec.json`, and every run is logged in `results/ledger.jsonl` (Appendix A).
+### 4.2 Notation
+
+| Symbol | Meaning |
+|---|---|
+| h(t) | Strokes 1..t with all fields; the contact state of t+1 (both players' positions, hit height); score, set, earlier rallies |
+| a | A shot: type (one of 18) and landing point xy |
+| o | Outcome of a shot: in, net, out or winner |
+| s, s′ | State with a player about to hit; state after a lands |
+| V(s) | P(the player about to hit wins the rally) |
+| x, x̂ | ShuttleSet labels; stroke records produced by perception from video |
+| DR | Doubly robust off-policy estimate from real rallies |
+
+### 4.3 Models, metrics and gates
+
+Each model has one climbed metric and a set of gates. Values in brackets are the current best.
+Entries marked * are proposed and not yet confirmed.
+
+| Model | Output | Ground truth | Climbed metric | Gates | Human check |
+|---|---|---|---|---|---|
+| Perception | x̂ and 3D rally from video | x on the same rallies | Stroke F1 (hit time ±3 frames, hitter, type); median landing error must not worsen | ≥ 95% of rallies found; F1 gate after first baseline*; 3D physics checks | 3D replay looks right |
+| 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.299), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
+| 2 Best shot | V(s); Q(s,a) = P(winner) + P(in)·(1 − E[V(s′)]); a* = argmax Q over options with ≥ 5% support | Rally winner (V); DR estimate (a*) | Log loss of V (0.689) | V: AUC ≥ 0.56, ECE ≤ 2%; a*: DR gain ≥ 2 pts, 95% CI > 0 | Advice sound ≥ 70% |
+| 3 Policy | π(a \| s), kept close to professional play | DR estimate; simulated vs real rallies | DR win-rate gain at fixed closeness to pro play* | Simulated stats within 2 pts of real; real-vs-sim AUC ≤ 0.60; gain ≥ 3 pts | Fake spotted ≤ 60% |
+| 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches | Re-identification top-5 of 27 | ≥ 60% (chance 19%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
+| 5 Tailored | Models 1–3 with a shrunk per-player adapter | Player's held-out matches | NLL gain vs shared model | Gain > 0 for ≥ 80% of players with ≥ 5 matches; none worse by > 0.01 | Blind A/B |
+| Video gap | NLL(x̂) − NLL(x) for a fixed small model | Real outcomes on every labelled stroke | Not climbed (guardrail) | Next-shot top-1 within 2 pts of x | — |
+
+### 4.4 Rules
+
+* A change is accepted if its paired per-fold gain exceeds 2 SE and holds on ≥ 4 of 5 folds on
+  split A, and exceeds 1 SE on split B. Each gain is averaged over 3 seeds. Gates change only with
+  mel's approval.
+* All scores are out-of-fold. x̂ for a match comes only from a perception model not trained on it.
+* Video scores use every labelled stroke as a target. A missed rally counts as wrong.
+* Best shot, policy and the 3D rally lack direct ground truth, so human checks weigh more there.
+* Final run: retrain on all 80 development matches and score once on the 14 test matches, on x and x̂.
+* Configuration: `rallychain/eval/spec.json`. Run log: `results/ledger.jsonl` (Appendix A).
 
 ## 5. Results
 
@@ -539,12 +573,11 @@ landing model + value model rolled out), which is the natural next step.
 
 ## Appendix E. Review desk for mel's hands-on checks
 
-One page for every human-judged check in the success spec (board section 12, orange rows):
+A private web page collects every human-judged check:
 G1 next-shot plausibility, G2 best-shot advice, G3 spot-the-fake, G4 player profiles,
 G5 tailored vs shared (blind A/B), G6 video overlays.
 
-Live page: https://claude.ai/artifact/NEMhpS4815xGojGe6AZH2F (artifact `abed570b-0965-462c-8a77-84ae01e2c7f8`).
-Answers are saved in the artifact's database, collection `answers`, one document per item
+Answers are saved in the page's database, collection `answers`, one document per item
 (`<batch>__<item>`: answer, note, flags, revealed, at). Only the owner can write.
 
 ### Files
