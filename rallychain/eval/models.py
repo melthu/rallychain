@@ -107,6 +107,39 @@ Model("nn_C_memory", "g1", _nn("C_memory"), complexity=3,
       note="Transformer + match memory (run_nn.py C_memory)")
 Model("value_lgbm", "g2", _value_lgbm, complexity=1,
       note="V(state) LightGBM, no player ids (run_value.py 'V state (main)')")
+_FE_CACHE: dict = {}
+
+
+def _lgbm_fe(blocks, params=None, n_lags=3):
+    """LightGBM on contact fields + engineered blocks (rallychain/lgbm_fe.py)."""
+    def fn(d, test_fold, seed, threads):
+        import lightgbm as lgb
+        from rallychain.data import N_TYPES
+        from rallychain.lgbm_features import PARAMS, REG
+        from rallychain.lgbm_fe import build_fe
+        prm = dict(PARAMS, **REG, **(params or {}), seed=seed, num_threads=threads)
+        key = (id(d), len(d), tuple(blocks), n_lags)
+        if key not in _FE_CACHE:
+            _FE_CACHE.clear()
+            _FE_CACHE[key] = build_fe(d, blocks, "contact", n_lags)
+        tgt = d[d.is_target]
+        X = _FE_CACHE[key].loc[tgt.index]
+        y, fold, matches = tgt.y.to_numpy(), tgt.fold.to_numpy(), tgt.match.to_numpy()
+        tr, te = fold != test_fold, fold == test_fold
+        es = np.isin(matches, list(_inner_es(matches[tr], test_fold))) & tr
+        fit = tr & ~es
+        b = lgb.train(prm, lgb.Dataset(X[fit], y[fit]), 4000, valid_sets=[lgb.Dataset(X[es], y[es])],
+                      callbacks=[lgb.early_stopping(50, verbose=False)])
+        P = b.predict(X[te], num_iteration=b.best_iteration)
+        assert P.shape[1] == N_TYPES
+        return {"idx": tgt.index.to_numpy()[te], "y": y[te], "P": P}
+    return fn
+
+
+for _b in [("frame",), ("rally",), ("memory",), ("tempo",), ("frame", "rally", "memory"),
+           ("frame", "rally", "memory", "tempo")]:
+    Model("lgbm_fe_" + "+".join(_b), "g1", _lgbm_fe(_b), complexity=1 + 0.1 * len(_b),
+          note=f"LightGBM contact + engineered blocks {_b} (rallychain/lgbm_fe.py)")
 # Composite (blend) models are built from logged runs by scripts/eval/blend.py; their complexity:
 COMPOSITE_COMPLEXITY = {"blend_nn_C_memory+lgbm_contact": 4}
 
@@ -126,3 +159,11 @@ def goal_table(goal: str, split: str | None = None, canary: bool = False) -> pd.
         from rallychain.value import load_value_table
         return load_value_table(d)
     raise NotImplementedError(f"{goal}: no model in the harness yet (scorer + interface only)")
+
+_FE3 = ("frame", "rally", "memory")
+Model("lgbm_fe3_lags5", "g1", _lgbm_fe(_FE3, n_lags=5), complexity=1.4,
+      note="lgbm_fe_frame+rally+memory with 5 lags")
+Model("lgbm_fe3_leaves31", "g1", _lgbm_fe(_FE3, params=dict(num_leaves=31, min_data_in_leaf=60)), complexity=1.4,
+      note="lgbm_fe_frame+rally+memory, num_leaves 31, min_data_in_leaf 60")
+Model("lgbm_fe3_ff5", "g1", _lgbm_fe(_FE3, params=dict(feature_fraction=0.5)), complexity=1.3,
+      note="lgbm_fe_frame+rally+memory, feature_fraction 0.5")
