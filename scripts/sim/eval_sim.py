@@ -48,6 +48,11 @@ CONFIGS = {
     "stitch9": dict(stitch=0.9),
     "player": dict(player=True),
     "stitch9_player": dict(stitch=0.9, player=True),
+    "match": dict(match_bank=True),
+    "match_stitch9": dict(match_bank=True, stitch=0.9),
+    "match_cal": dict(match_bank=True, len_calib="es"),
+    "cal": dict(len_calib="es"),
+    "match_caltr": dict(match_bank=True, len_calib="train"),
 }
 
 

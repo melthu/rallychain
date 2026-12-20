@@ -85,6 +85,7 @@ def main():
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--folds", type=int, nargs="+", default=list(range(N_FOLDS)))
     ap.add_argument("--skip-full", action="store_true")
+    ap.add_argument("--config", default="base", help="simulator config from eval_sim.CONFIGS")
     ap.add_argument("--thr-extra", type=float, nargs="*", default=[0.2, 0.4],
                     help="one-step only: greedy restricted to shots the model gives >= thr (overlap check)")
     a = ap.parse_args()
@@ -94,7 +95,9 @@ def main():
     one, full, mixes = [], [], []
     t0 = time.time()
     for f in a.folds:
-        M = FoldModels(d, f, seed=a.seed, threads=a.threads)
+        sys.path.insert(0, os.path.join(ROOT, "scripts", "sim"))
+        from eval_sim import CONFIGS
+        M = FoldModels(d, f, seed=a.seed, threads=a.threads, cache_key="A", **CONFIGS[a.config])
         Qm = fit_q(d, f, a.seed)
         te = d[d.fold == f]
         # ---- one-step ----
@@ -182,7 +185,8 @@ def main():
             print(f"fold {f} full ({who}): greedy {100 * (o2.greedy - o2.behaviour).mean():+.2f} pts "
                   f"({time.time() - t0:.0f}s)", flush=True)
     os.makedirs("results/sim", exist_ok=True)
-    one = pd.concat(one); one.to_csv("results/sim/best_shot_one_step.csv")
+    tag = "" if a.config == "base" else f"_{a.config}"
+    one = pd.concat(one); one.to_csv(f"results/sim/best_shot_one_step{tag}.csv")
     out = {}
     for arm in ["greedy", "placebo"] + [f"greedy_thr{t}" for t in a.thr_extra]:
         diff = one[arm] - one.behaviour
@@ -190,7 +194,7 @@ def main():
         out[f"one_step_{arm}"] = dict(pts=100 * diff.mean(), lo=100 * lo, hi=100 * hi, n_states=len(one))
     out["one_step_agree_with_pro"] = float((one.best == one.actual).mean())
     if full:
-        full = pd.concat(full); full.to_csv("results/sim/best_shot_full.csv")
+        full = pd.concat(full); full.to_csv(f"results/sim/best_shot_full{tag}.csv")
         for who in ("server", "receiver"):
             x = full[full.who == who]
             diff = x.greedy - x.behaviour
@@ -201,9 +205,9 @@ def main():
         mx = (mx / mx.sum()).rename(index=dict(enumerate(SHOT_TYPES)))
         pro = d[(d.ball_round > 1) & (d.y < N_TYPES)].y.value_counts(normalize=True).rename(index=dict(enumerate(SHOT_TYPES)))
         mixdf = pd.DataFrame({"policy_in_sim": mx, "pros": pro}).fillna(0).sort_values("policy_in_sim", ascending=False)
-        mixdf.round(4).to_csv("results/sim/best_shot_policy_mix.csv")
+        mixdf.round(4).to_csv(f"results/sim/best_shot_policy_mix{tag}.csv")
         print(mixdf.round(3).head(8).to_string())
-    json.dump(out, open("results/sim/best_shot_sim.json", "w"), indent=1)
+    json.dump(out, open(f"results/sim/best_shot_sim{tag}.json", "w"), indent=1)
     print(json.dumps(out, indent=1))
 
 

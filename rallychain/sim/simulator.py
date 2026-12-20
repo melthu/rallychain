@@ -101,6 +101,36 @@ class AnalogBank:
             if len(idx) >= 1:
                 self.nn[key] = NearestNeighbors(n_neighbors=min(k, len(idx))).fit(Z[idx])
 
+    def enable_match_lookup(self, d: pd.DataFrame):
+        """For a bank built on ALL rows: index rows by match and by the rally's order in the match,
+        so a simulated rally can draw on EARLIER real rallies of its own match (match conditions:
+        court calibration, these two players' footwork and tempo today)."""
+        d = d.reset_index(drop=True)
+        first = d.groupby("rally_id", sort=False).head(1)
+        order = pd.Series(first.groupby("match").cumcount().to_numpy(), index=first.rally_id.to_numpy())
+        self.rorder = d.rally_id.map(order).to_numpy()
+        self.rorder_of = order
+        self.bmatch = d.match.to_numpy()
+        self.by_match = {m: np.asarray(ix) for m, ix in d.groupby("match").indices.items()}
+
+    def sample_match(self, S, y, o, match, real_rid, rng, kmin=3):
+        """Pick among the k nearest same-type-and-outcome strokes of earlier rallies of the same
+        match; -1 where fewer than kmin exist."""
+        Z = self._z(self._state(S))
+        pick = np.full(len(S), -1)
+        ro = pd.Series(real_rid).map(self.rorder_of).to_numpy()
+        for i in range(len(S)):
+            ix = self.by_match.get(match[i])
+            if ix is None:
+                continue
+            c = ix[(self.rorder[ix] < ro[i]) & (self.by[ix] == y[i]) & (self.bo[ix] == o[i]) & self.ok[ix]]
+            if len(c) < kmin:
+                continue
+            dist = ((self.Z[c] - Z[i]) ** 2).sum(1)
+            nn = c[np.argsort(dist)[:self.k]]
+            pick[i] = nn[rng.integers(0, len(nn))]
+        return pick
+
     def _state(self, S):
         """Columns 0-5 geometry, 6 phase. rel: add the contact point relative to the hitter (reach /
         backhand side). phase: keep the serve / return / rally phase (weight 3 after scaling)."""
@@ -171,7 +201,7 @@ class FoldModels:
     def __init__(self, d: pd.DataFrame, test_fold: int, seed: int = 0, threads: int = 4,
                  end_blocks=FE5, end_extra=None, end_params=None, g1_blocks=FE5, k=10,
                  state_w=None, rel=False, nan_far=False, phase=False, stitch=0.0, player=False,
-                 cache_key=None):
+                 match_bank=False, len_calib=False, cache_key=None):
         import lightgbm as lgb
         from ..eval.models import END_PARAMS
         from ..lgbm_features import PARAMS, REG
@@ -223,9 +253,42 @@ class FoldModels:
         self.serve_glob = self.serve_glob / self.serve_glob.sum()
         self.serve_cnt = {h: np.bincount(g.y, minlength=N_TYPES) for h, g in s.groupby("hitter")}
         self.stitch, self.player = stitch, player
+        self.mbank = None
+        if match_bank:
+            # earlier rallies of the simulated rally's own match (real, already observed)
+            self.mbank = AnalogBank(d, self.med, k=k, w=STATE_W if state_w is None else np.asarray(state_w),
+                                    rel=rel, nan_far=nan_far, phase=phase)
+            self.mbank.enable_match_lookup(d)
         self.bank = AnalogBank(d[tr], self.med, k=k, w=STATE_W if state_w is None else np.asarray(state_w), rel=rel,
                                nan_far=nan_far, phase=phase)
         self.X_real, self.XE_real = X, XE
+        self.end_scale = None
+        if len_calib:
+            rows = d.match.isin(es_m).to_numpy() if len_calib == "es" else tr
+            self._calibrate_length(d, rows, seed, n=600 if len_calib == "es" else 2500)
+
+    def _calibrate_length(self, d, es_rows, seed, n=600, iters=2):
+        """Closed-loop calibration: small errors in P(rally ends) compound over a simulated rally.
+        On rallies of the inner early-stopping matches ("es": part of the training folds, never used
+        to grow trees; small) or of all training matches ("train": in-sample, 2500 rallies), scale P(winner) and P(error) so simulated mean length and error share match
+        the real ones. Two multipliers, fixed-point iterations."""
+        real = d[es_rows]
+        real = real[real.groupby("rally_id").o.transform("last") >= 0]
+        rids = real.rally_id.unique()
+        rng = np.random.default_rng(seed + 777)
+        rids = rng.choice(rids, min(n, len(rids)), replace=False)
+        real = real[real.rally_id.isin(rids)]
+        rs = rally_summary(real)
+        L, E = rs.length.mean(), (rs.end >= 2).mean()
+        st = real.groupby("rally_id", sort=False).head(1)
+        self.end_scale = np.ones(3)
+        for _ in range(iters):
+            S = self.simulate(st, np.random.default_rng(seed + 778), n_rep=2)
+            ss = rally_summary(S)
+            Ls, Es = ss.length.mean(), (ss.end >= 2).mean()
+            c = Ls / L
+            self.end_scale *= np.array([c * (1 - E) / (1 - Es), c * E / Es, c * E / Es])
+        self.calib = dict(real_len=float(L), real_err=float(E), scale=self.end_scale.tolist())
 
     def serve_P(self, hitters) -> np.ndarray:
         a = 20.0
@@ -312,6 +375,11 @@ class FoldModels:
                 ext = end_feats.build(active, self.end_extra, self.mean_land).iloc[rows]
                 FE = pd.concat([FE, ext.set_index(FE.index)], axis=1)
             PO = self.end.predict(FE[self.end_cols], num_iteration=self.end.best_iteration)
+            if self.end_scale is not None:
+                PO = PO.copy()
+                PO[:, 1:] *= self.end_scale
+                PO[:, 1:] = np.minimum(PO[:, 1:], 0.98 * PO[:, 1:] / np.maximum(PO[:, 1:].sum(1, keepdims=True), 0.98))
+                PO[:, 0] = 1 - PO[:, 1:].sum(1)
             ov = np.minimum((rng.random(len(rows))[:, None] > PO.cumsum(1)).sum(1), 3)
             active.iloc[rows, active.columns.get_loc("o")] = ov
             flip = _hitter_flip(active)
@@ -319,6 +387,13 @@ class FoldModels:
             prev = active.groupby("rally_id", sort=False).analog.shift(1).fillna(-1).astype(int).to_numpy()[rows]
             A, pk = self.bank.sample(S, yv, ov, rng, prev=prev, stitch=self.stitch,
                                      hitters=active.hitter.to_numpy()[rows], player=self.player)
+            if self.mbank is not None:
+                mp = self.mbank.sample_match(S, yv, ov, active.match.to_numpy()[rows],
+                                             active.mem_rid.to_numpy()[rows], rng)
+                use = mp >= 0
+                if use.any():
+                    A.loc[use] = self.mbank.payload.iloc[mp[use]].to_numpy()
+                    pk = np.where(use, -2, pk)   # -2: drawn from the match bank (no stitching)
             active.iloc[rows, active.columns.get_loc("analog")] = pk
             fl = flip[rows]
             lx, ly = _rot(A.lu.to_numpy(), A.lv.to_numpy(), fl)
