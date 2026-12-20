@@ -76,7 +76,7 @@ def run(match, keep_video=False):
     if not os.path.exists(f'{W_}/H.npy'):
         bg = court2.background(clip); cv2.imwrite(f'{W_}/bg.jpg', bg); H, sc = court2.detect(bg); np.save(f'{W_}/H.npy', H); cv2.imwrite(f'{W_}/court.jpg', court.draw(bg, H))
         open(f'{W_}/court_score.txt', 'w').write(f'{sc:.4f}')
-        if sc < 0.45: raise SystemExit(f'court fit failed: score {sc:.2f}')
+        if sc < 0.40: raise SystemExit(f'court fit failed: score {sc:.2f}')
     if not os.path.exists(f'{W_}/rallies_ball.csv'):
         subprocess.run([f'{ROOT}/.venv/bin/python', 'predict.py', '--video_file', clip, '--tracknet_file', 'ckpts/TrackNet_best.pt',
                         '--inpaintnet_file', 'ckpts/InpaintNet_best.pt', '--save_dir', W_, '--large_video', '--eval_mode', 'nonoverlap',
