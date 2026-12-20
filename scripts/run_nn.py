@@ -146,7 +146,7 @@ def build_model(cfg, n_players, fit_rs, match_ids, pids, seed):
 def gather(model, rs, match_ids, pids, by_match):
     """Predictions for every target stroke in rs: P (N,18), landing summary, row idx."""
     model.eval()
-    out = {k: [] for k in ["P", "y", "idx", "land_true", "land_mean", "land_mode_true", "land_nll"]}
+    out = {k: [] for k in ["P", "y", "idx", "land_true", "land_mean", "land_mode_true", "land_nll", "land_mix"]}
     with torch.no_grad():
         for sub, b in batches(rs, 128, None, by_match, match_ids, pids, shuffle=False):
             P, h = model.predict(b)
@@ -161,6 +161,8 @@ def gather(model, rs, match_ids, pids, by_match):
             logw, mu, sig = model.head.mixture(hm.unsqueeze(1).expand(-1, N_TYPES, -1), allt)
             mean_t = (logw.exp().unsqueeze(-1) * mu).sum(-2)  # (n, 18, 2)
             out["land_mean"].append((Pm.unsqueeze(-1) * mean_t).sum(1).numpy())
+            # full per-type landing mixture (n, 18, k, 5) = [log w, mu_u, mu_v, sig_u, sig_v] in normalised coords
+            out["land_mix"].append(torch.cat([logw.unsqueeze(-1), mu, sig], -1).numpy().astype(np.float32))
             yt = b["y"][m]
             out["land_mode_true"].append(mean_t[torch.arange(n), yt].numpy())
             lt = b["land"][m]; lk = b["land_known"][m]

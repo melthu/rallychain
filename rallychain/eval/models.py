@@ -90,7 +90,8 @@ def _nn(config):
         lk = ~np.isnan(g["land_true"][:, 0])
         err = np.full(len(g["y"]), np.nan)
         err[lk] = run_nn.land_err(g["land_mean"][lk], g["land_true"][lk]) / 100.0
-        return {"idx": g["idx"], "y": g["y"], "P": g["P"], "land_err_m": err}
+        return {"idx": g["idx"], "y": g["y"], "P": g["P"], "land_err_m": err, "land_mix": g["land_mix"],
+                "land_true": g["land_true"].astype(np.float32)}
     return fn
 
 
