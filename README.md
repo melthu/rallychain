@@ -10,7 +10,10 @@ video, extracts stroke records, and predicts and values shots. Data are ShuttleS
 matches with 5-fold match-level cross-validation, LightGBM with engineered rally, match-memory and
 tempo features predicts the next shot type (18 classes) with NLL 1.246 and 50.4% top-1 accuracy,
 against 1.321 and 47.9% for raw fields. Rally
-outcome is hard to predict: win-probability AUC is 0.556. A perception prototype classifies shot type
+outcome is hard to predict: win-probability AUC is 0.556. A rally simulator built from the next-shot
+and rally-end models matches real rally length, error share and shot mix within 1.4 points. It
+reproduces the one-shot best-shot gain (+2.8 points), which rests on shots professionals rarely
+play in that state. A perception prototype classifies shot type
 from geometry with 77.8% top-1 accuracy.
 
 ## 1. Goals
@@ -159,7 +162,80 @@ over that refit.
   learns within the match: gain 0 at rally 1, +0.005 by rallies 7–11, +0.027 after rally 42. Both
   steps pass the accept rule on splits A and B (5/5 folds). Canary: NLL 1.239 → 1.222, 13 of 14
   players gain.
-* **Policies:** the scorer exists, but there is no model yet.
+* **Rally end.** For each stroke, given the shot played and the state at contact, a LightGBM
+  model predicts continue, winner, out or net. It is the outcome factor of goal 1 and the
+  rally-end step of the simulator. Labels are the last stroke's recorded reason (99.6% agree with
+  the recorded point winner); rallies without a recorded winner leave their last stroke unlabelled.
+
+**Table 5. Rally end (P(continue / winner / out / net | shot played, state)).**
+
+| Model | Log loss ↓ | AUC, rally ends | ECE |
+|---|---|---|---|
+| Frequencies by shot type and serve | 0.369 | 0.667 | 0.2% |
+| LightGBM, lgbm_fe5 inputs + shot played (incumbent) | 0.357 | 0.724 | 0.2% |
+| *Gate (proposed)* | | | ≤ 2% |
+
+  The gain passes the accept rule (0.012 ± 0.001, 5/5 folds; split B 0.012). Outcome memory of
+  earlier rallies, the shot's expected landing point, no player ids, and smaller or larger trees
+  all tie or lose.
+* **Rally simulator (goal 3).** A rally is generated stroke by stroke from a real serve state, with
+  the real earlier rallies of the match as memory:
+
+```
+ state at contact ─► shot type ~ next-shot model (lgbm_fe5; serves: P(type | server))
+                  ─► outcome   ~ rally-end model (Table 5)
+                  ─► execution: copy a real transition with the same type and outcome from the
+                     k = 10 nearest contact states (hitter's frame): landing point, flags, the
+                     next contact (both players' positions, hit height, flight time)
+                  ─► continue with the opponent, or end the rally
+```
+
+  Transitions are drawn first from earlier rallies of the same match, otherwise from the training
+  matches. P(winner) and P(error) are rescaled once per fold so that simulated rallies of the
+  training matches match their real length and error share (closed loop; compounding errors
+  otherwise lengthen rallies by about 3%). Realism is judged on held-out rallies against
+  simulations from the same serve states. The judge is a rally-level LightGBM (length, ending,
+  shot mix, first and last shots, shot-group transitions, landing spread, tempo, footwork reach,
+  backhand and around-head rates), fixed before any screen. Simulated shot types are hidden at
+  ShuttleSet's unlabelled rate (26% of serves).
+
+**Table 6. Rally simulator (72 tuning matches, split A, 3 seeds; split B, 1 seed).**
+
+| Sampler | NLL per stroke ↓ | Max stat gap (pts) | Real-vs-sim AUC ↓ | Split B AUC |
+|---|---|---|---|---|
+| Nearest training transition | 1.544 | 1.37 | 0.673 | 0.685 |
+| + same-match transitions, length calibration (incumbent) | 1.544 | 1.40 | 0.648 | 0.645 |
+| *Gate (proposed)* | | ≤ 2 | ≤ 0.60 | |
+
+  NLL per stroke = −log P(type) − log P(outcome | type), teacher-forced on held-out rallies,
+  serves included; samplers do not change it. Simulated rallies average 10.84 strokes (real
+  10.77) and 66.1% end in an error (real 65.5%); every shot type's share is within 0.8 points.
+  On shot content alone (length, ending, mix, sequences) the judge reaches 0.57. The remaining
+  signal is in copied footwork and timing details (reach, backhand rate, tempo); nine other
+  sampler variants (more or fewer neighbours, reach matching, phase matching, stitching real rally
+  segments, player-specific transitions) tie.
+* **Best shot in the simulator.** The greedy policy of Appendix D (argmax Q among shots with
+  P ≥ 5%) is played inside the simulator, on every held-out fold.
+
+**Table 7. Greedy best-shot policy in the simulator (split A; gains in P(win rally), 95% CI by match).**
+
+| Setting | Gain (pts) |
+|---|---|
+| One shot, then both players follow the simulator (2,500 states) | +2.8 [1.5, 4.1] |
+| Same, random allowed shot (placebo) | −0.2 [−1.3, 1.1] |
+| One shot, only shots with P ≥ 20% | +0.7 [−0.5, 1.7] |
+| One shot, only shots with P ≥ 40% | +0.4 [−0.8, 1.7] |
+| Whole rally, server follows the policy | +8.4 [7.5, 9.3] |
+| Whole rally, receiver follows the policy | +9.4 [8.5, 10.3] |
+| *Doubly robust estimate from real rallies (one shot)* | *+2.3 [1.4, 3.3]* |
+
+  The simulator reproduces the one-shot estimate, and the placebo is null. The gain comes almost
+  entirely from shots pros play less than 20% of the time in that state. In the whole-rally
+  setting the policy plays push 38% and smash 28% of its shots (pros: 7% and 8%). The rally-end
+  model is calibrated on such rarely played shots where they occur (predicted vs real winner and
+  error rates within 1 to 3 points in each probability bin). It cannot see whether the shot was
+  feasible (shuttle height and speed), and neither can Q. The simulator shares this blind spot,
+  so it does not independently confirm the gain.
 
 ## 6. Discussion
 
@@ -174,6 +250,10 @@ over that refit.
   player's history.
 * Rally outcome is close to chance until the last two strokes. Video features such as shuttle speed
   and height may be required, so best-shot results are preliminary.
+* The simulator matches real rallies on length, errors and shot mix and is hard to tell apart on
+  shot content (judge AUC 0.57). Copied footwork and timing still give it away (0.65 against a
+  0.60 gate). The best-shot gain is real within the models but rests on rarely played shots whose
+  feasibility the labels do not record. Shuttle height and speed from video are needed to test it.
 * Perception is the critical dependency. Next steps are a learned hit detector and measuring stroke
   F1 on dev matches with video.
 
@@ -187,6 +267,10 @@ python scripts/eval/run.py g1 lgbm_contact --splits A B --seeds 0 1 2   # score 
 python scripts/eval/compare.py g1 <candidate>                          # accept rule
 python scripts/eval/status.py                                          # result tables
 G4_INCUMBENT=style11 python analysis/playstyles/g4_climb.py style11+tempo@diag  # playstyle (G4)
+python scripts/eval/run.py g1b end_lgbm_frame+rally+memory+memory2+tempo --splits A B --seeds 0 1 2  # rally end
+python scripts/sim/eval_sim.py --config match_caltr --split A --seed 0   # simulator (G3), ~8 min
+python scripts/sim/best_shot_sim.py --config match_caltr                  # best shot in the simulator, ~20 min
+python scripts/sim/check_features.py                                      # sim features == model features
 ```
 
 To add a model, register it in `rallychain/eval/models.py` as `fit_predict(table, test_fold, seed)`.
@@ -198,7 +282,9 @@ The test set opens only with `RALLYCHAIN_UNLOCK_TEST=final-test-run`.
 rallychain/data.py, splits.py   loader (with test lock) and match roles/folds
 rallychain/eval/                spec, scorers, model registry, ledger, accept rule
 rallychain/nn/, value.py, ...   next-shot and win-probability models
+rallychain/sim/                 rally-end model, simulator, analog sampler (goal 3)
 scripts/eval/, scripts/review/  harness and review-page scripts
+scripts/sim/                    simulator scoring, best-shot re-check, off-policy calibration
 analysis/playstyles/            goal 4
 video/                          perception prototype
 splits/                         test (locked), canary, folds
