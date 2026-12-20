@@ -1,4 +1,4 @@
-# RallyChain: Shot Prediction and Strategy for Elite Badminton from Match Video
+# RallyChain: Shot prediction and strategy analysis for badminton from match video
 
 *Working draft, updated December 20, 2026. All numbers come from development data. The locked test
 set hasn't been scored.*
