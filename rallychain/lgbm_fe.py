@@ -221,3 +221,22 @@ def nn_extra(d: pd.DataFrame, blocks=("rally", "memory", "tempo")) -> pd.DataFra
     if "tempo" in blocks:
         parts.append(tempo_block(d, g).clip(0, 4) / 2.0)
     return pd.concat(parts, axis=1).astype(float)
+
+
+def player_block(d: pd.DataFrame, train_matches, tau=200.0) -> pd.DataFrame:
+    """Shrunk player effect (HITinnes-style): the hitter's type mix over OTHER training matches,
+    shrunk toward the training mix with weight n / (n + tau). A training row never sees its own
+    match; a test row sees all training matches. Must be rebuilt per fold."""
+    t = d[d.is_target & d.match.isin(train_matches)]
+    C = pd.crosstab([t.hitter, t.match], t.y).reindex(columns=range(N_TYPES), fill_value=0)
+    tot = C.groupby(level=0).sum()
+    glob = tot.sum().to_numpy(float); glob = glob / glob.sum()
+    H = tot.reindex(d.hitter).to_numpy(float)
+    H = np.nan_to_num(H)
+    own = C.reindex(pd.MultiIndex.from_arrays([d.hitter, d.match])).to_numpy(float)
+    H = H - np.nan_to_num(own)
+    n = H.sum(1, keepdims=True)
+    mix = (H + tau * glob) / (n + tau)
+    X = pd.DataFrame(mix[:, 2:], index=d.index, columns=[f"pl_t{k}" for k in range(2, N_TYPES)])
+    X["pl_n"] = np.log1p(n[:, 0])
+    return X

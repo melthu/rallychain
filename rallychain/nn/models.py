@@ -182,9 +182,11 @@ class NextShotNet(nn.Module):
     """Architectures A and C (modules toggled by flags)."""
 
     def __init__(self, d=96, layers=3, kind="transformer", n_players=0, memory=False, drop=0.1,
-                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0, n_ctx=9):
+                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0, n_ctx=9, extra_skip=False):
         super().__init__()
         self.w_land, self.ls, self.n_ctx = w_land, ls, n_ctx
+        # extra_skip: engineered inputs (ctx beyond the first 9) also go straight to the output state
+        self.skip = nn.Sequential(nn.Linear(n_ctx - 9, d), nn.GELU(), nn.Linear(d, d)) if extra_skip and n_ctx > 9 else None
         self.stroke = StrokeEmbed(d, p_mask)
         self.contact = ContactEmbed(d, n_ctx)
         self.start = nn.Parameter(torch.zeros(d))
@@ -220,6 +222,8 @@ class NextShotNet(nn.Module):
         if self.memory is not None:
             se_self = self.stroke(b["self_cat"], b["self_num"], b["self_known"])
             h = self.memory(h, se_self, b)
+        if self.skip is not None:
+            h = h + self.skip(b["ctx"][..., 9:])
         return h
 
     def loss(self, b):

@@ -117,7 +117,7 @@ Model("value_lgbm", "g2", _value_lgbm, complexity=1,
 _FE_CACHE: dict = {}
 
 
-def _lgbm_fe(blocks, params=None, n_lags=3):
+def _lgbm_fe(blocks, params=None, n_lags=3, player=0):
     """LightGBM on contact fields + engineered blocks (rallychain/lgbm_fe.py)."""
     def fn(d, test_fold, seed, threads):
         import lightgbm as lgb
@@ -133,6 +133,9 @@ def _lgbm_fe(blocks, params=None, n_lags=3):
         X = _FE_CACHE[key].loc[tgt.index]
         y, fold, matches = tgt.y.to_numpy(), tgt.fold.to_numpy(), tgt.match.to_numpy()
         tr, te = fold != test_fold, fold == test_fold
+        if player:  # fold-dependent: built from this fold's training matches only
+            from rallychain.lgbm_fe import player_block
+            X = pd.concat([X, player_block(d, set(matches[tr]), tau=player).loc[tgt.index]], axis=1)
         es = np.isin(matches, list(_inner_es(matches[tr], test_fold))) & tr
         fit = tr & ~es
         b = lgb.train(prm, lgb.Dataset(X[fit], y[fit]), 4000, valid_sets=[lgb.Dataset(X[es], y[es])],
@@ -182,3 +185,10 @@ Model("nn_C_memory_x", "g1", _nn("C_memory_x"), complexity=3.3,
       note="C memory transformer + rally counts, match-memory mix, tempo as per-stroke inputs")
 Model("nn_A_x", "g1", _nn("A_x"), complexity=2.3,
       note="A transformer (no memory module) + rally counts, match-memory mix, tempo inputs")
+_FE5 = _FE3 + ("memory2", "tempo")
+Model("lgbm_fe5_pl200", "g1", _lgbm_fe(_FE5, player=200), complexity=1.6,
+      note="lgbm_fe5 + shrunk player effect (type mix over other training matches, tau 200)")
+Model("lgbm_fe5_pl50", "g1", _lgbm_fe(_FE5, player=50), complexity=1.6,
+      note="lgbm_fe5 + shrunk player effect, tau 50")
+Model("nn_C_memory_xs", "g1", _nn("C_memory_xs"), complexity=3.4,
+      note="C memory transformer + rally/memory/memory2/tempo inputs in ctx AND a skip MLP straight to the output state")
