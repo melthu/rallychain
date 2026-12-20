@@ -44,9 +44,11 @@ def build(d: pd.DataFrame, feature_set: str = "default", n_lags: int = 3) -> pd.
         for c in LEAKY:
             X[f"{c}_now"] = d[c]
     for c in CATEGORICAL:
-        X[c] = X[c].astype("category")
+        if c in X:
+            X[c] = X[c].astype("category")
     for c in ["y_lag1", "y_lag2", "y_lag3"]:
-        X[c] = X[c].cat.set_categories(range(19))
+        if c in X:
+            X[c] = X[c].cat.set_categories(range(19))
     return X
 
 

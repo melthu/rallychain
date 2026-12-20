@@ -92,8 +92,13 @@ def pressure(sh, so):
                      ((sh >= 20) & (so >= 20)).astype(float), np.clip(sh - so, -6, 6) / 6], 1)
 
 
-def build_rallies(d: pd.DataFrame) -> list[Rally]:
+def build_rallies(d: pd.DataFrame, extra: pd.DataFrame | None = None) -> list[Rally]:
+    """extra: optional per-stroke inputs (index = d.index), appended to ctx with known flags;
+    NaN -> 0 + flag 0, so missing fields (video records) are masked the same way."""
     d = add_frames(d)
+    if extra is not None:
+        ex = extra.loc[d.index].to_numpy(float)
+        ex = np.concatenate([np.nan_to_num(ex), (~np.isnan(ex)).astype(float)], 1).astype(np.float32)
     order = d.groupby("match", sort=False).rally_id.apply(lambda s: list(dict.fromkeys(s)))
     ridx = {r: i for rs in order for i, r in enumerate(rs)}
     out = []
@@ -105,6 +110,8 @@ def build_rallies(d: pd.DataFrame) -> list[Rally]:
         ctx = np.concatenate([np.stack([np.minimum(g.ball_round, 40) / 20, sh / 21, so / 21,
                                         (g.set - 2) / 1.0, np.minimum(g.rally, 50) / 25], 1),
                               pressure(sh, so)], 1)
+        if extra is not None:
+            ctx = np.concatenate([ctx, ex[d.index.get_indexer(g.index)]], 1)
         out.append(Rally(
             rid=rid, match=g.match.iat[0], fold=int(g.fold.iat[0]), rally_idx=ridx[rid],
             full_cat=g[FULL_CAT].to_numpy(int), full_num=np.nan_to_num(num), full_known=known,
@@ -126,7 +133,7 @@ def collate(rs: list[Rally], player_ids: dict[str, int] | None = None) -> dict[s
         "prev_num": torch.zeros(B, T, 8), "prev_known": torch.zeros(B, T, 4),
         "has_prev": torch.zeros(B, T), "con_cat": torch.zeros(B, T, 3, dtype=torch.long),
         "con_num": torch.zeros(B, T, 4), "con_known": torch.zeros(B, T, 2),
-        "ctx": torch.zeros(B, T, 9), "y": torch.full((B, T), -1, dtype=torch.long),
+        "ctx": torch.zeros(B, T, rs[0].ctx.shape[1]), "y": torch.full((B, T), -1, dtype=torch.long),
         "land": torch.zeros(B, T, 2), "land_known": torch.zeros(B, T, dtype=torch.bool),
         "pad": torch.ones(B, T, dtype=torch.bool), "hitter": torch.zeros(B, T, dtype=torch.long),
         "opponent": torch.zeros(B, T, dtype=torch.long),
