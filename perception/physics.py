@@ -1,0 +1,43 @@
+"""Physics-fit 3D shuttle flight between two hits.
+Model: dv/dt = g - (g / VT^2) |v| v  (quadratic drag; shuttle terminal speed VT ~ 6.7 m/s), RK4 at the video rate.
+Unknowns p0, v0 (6). Cost: reprojection error (px) of the tracked shuttle in each visible frame + soft prior that the
+flight starts at the hit point (shuttle pixel back-projected onto the vertical plane through the hitter's feet)."""
+import numpy as np
+from scipy.optimize import least_squares
+import camera
+G, VT = 9.81, 6.7
+
+def simulate(p0, v0, n, dt):
+    P = np.zeros((n, 3)); p, v = np.array(p0, float), np.array(v0, float)
+    def acc(v): return np.array([0, 0, -G]) - (G / VT ** 2) * np.linalg.norm(v) * v
+    for i in range(n):
+        P[i] = p
+        k1v = acc(v); k1p = v
+        k2v = acc(v + 0.5 * dt * k1v); k2p = v + 0.5 * dt * k1v
+        k3v = acc(v + 0.5 * dt * k2v); k3p = v + 0.5 * dt * k2v
+        k4v = acc(v + dt * k3v); k4p = v + dt * k3v
+        p = p + dt / 6 * (k1p + 2 * k2p + 2 * k3p + k4p); v = v + dt / 6 * (k1v + 2 * k2v + 2 * k3v + k4v)
+    return P
+
+def plane_point(cam, uv, feet_xy):
+    """Back-project pixel onto the vertical plane through feet_xy facing the camera (normal = horizontal camera dir)."""
+    C = cam['C']; d = camera.ray(cam, uv); n = np.array([feet_xy[0] - C[0], feet_xy[1] - C[1], 0.0]); n /= np.linalg.norm(n)
+    s = n @ (np.array([feet_xy[0], feet_xy[1], 0]) - C) / (n @ d); return C + s * d
+
+def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0):
+    """uv: (n,2) tracked pixels from the hit frame to the next hit; vis: (n,) bool. p_hit: 3D prior for the start;
+    p_end: 3D prior for the end point (next hit point) or None. Returns dict(P (n,3), rms_px, p0, v0)."""
+    n = len(uv); T = (n - 1) * dt
+    v_init = ((p_end - p_hit) / max(T, dt) if p_end is not None else np.zeros(3)) + np.array([0, 0, 0.5 * G * T])
+    def res(x):
+        P = simulate(x[:3], x[3:], n, dt); q = camera.project(cam, P)
+        r = [((q - uv)[vis]).ravel(), w_prior * (x[:3] - p_hit)]
+        if p_end is not None: r.append(w_end * (P[-1] - p_end))
+        return np.concatenate(r)
+    lo = np.r_[p_hit[:2] - 1.0, 0.05, -110, -110, -110]; hi = np.r_[p_hit[:2] + 1.0, 3.8, 110, 110, 110]
+    x0 = np.clip(np.r_[p_hit, np.clip(v_init, -100, 100)], lo + 1e-6, hi - 1e-6)
+    sol = least_squares(res, x0, loss='soft_l1', f_scale=8.0, max_nfev=300, bounds=(lo, hi))
+    P = simulate(sol.x[:3], sol.x[3:], n, dt); q = camera.project(cam, P)
+    e = np.linalg.norm(q - uv, axis=1)[vis]
+    return dict(P=P, rms_px=float(np.sqrt(np.mean(e ** 2))) if len(e) else float('nan'), med_px=float(np.median(e)) if len(e) else float('nan'),
+                p0=sol.x[:3], v0=sol.x[3:], speed0=float(np.linalg.norm(sol.x[3:])))

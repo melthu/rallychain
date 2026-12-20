@@ -1,0 +1,177 @@
+"""Perception model v0: per-frame LightGBM hit/hitter detector -> peak decoding -> stroke rows -> shot-type LightGBM
+-> hitter names (torso-appearance identity) -> landing (receiver's feet at the next hit; last stroke: last shuttle point).
+Cross-validated by match: predictions for a match come only from models fit on other folds' matches.
+python perception/strokes.py --split A --seed 0 [--name v0]"""
+import os, sys, json, argparse, numpy as np, pandas as pd, lightgbm as lgb
+from scipy.signal import find_peaks
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/perception', f'{ROOT}/video']
+import framefeat
+from rallychain.data import load_strokes, DATA_ROOT, norm_name
+WORK = framefeat.WORK
+TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
+FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
+CFG = dict(neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+
+def ready():
+    return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
+
+def clk(m):
+    return framefeat.clock(m)
+
+_cache = {}
+def frames(m, gold):
+    if m not in _cache:
+        F = framefeat.load(m); g = gold[gold.match == m]; c = framefeat.clock(m, g, F)
+        F = framefeat.gold_targets(F, g, c); F['match'] = m; _cache[m] = F
+    return _cache[m]
+
+def fit_hit(ms, gold, seed):
+    rng = np.random.default_rng(seed); parts = []
+    for m in ms:
+        F = frames(m, gold); keep = (F.y > 0) | (rng.random(len(F)) < CFG['neg_keep']); parts.append(F[keep])
+    T = pd.concat(parts); cols = framefeat.feature_cols(T)
+    clf = lgb.LGBMClassifier(n_estimators=CFG['n_est'], learning_rate=CFG['lr'], num_leaves=CFG['leaves'], subsample=0.8, subsample_freq=1,
+                             colsample_bytree=0.7, random_state=seed, verbose=-1)
+    clf.fit(T[cols], T.y); return clf, cols
+
+def decode(F, P):
+    """P: (n,3) probs. Peaks of P(hit) per rally window; side = argmax near/far around the peak."""
+    out = []
+    ph = P[:, 1] + P[:, 2]
+    for seg, idx in F.groupby('seg').indices.items():
+        p = ph[idx]
+        if CFG['smooth']: p = np.convolve(p, np.ones(3) / 3, 'same')
+        pk, _ = find_peaks(p, height=CFG['thr'], distance=CFG['min_gap'])
+        for k in pk:
+            i = idx[k]; lo, hi = max(k - 1, 0), min(k + 2, len(idx))
+            side = 'near' if P[idx[lo:hi], 1].sum() >= P[idx[lo:hi], 2].sum() else 'far'
+            out.append(dict(i=i, seg=seg, src_frame=int(F.src_frame.iat[i]), set=int(F.set.iat[i]), rally=int(F.rally.iat[i]), side=side, p=float(p[k])))
+    return pd.DataFrame(out)
+
+def stroke_feats(F, S):
+    """Geometry/appearance features per stroke from perception only."""
+    S = S.sort_values(['seg', 'i']).reset_index(drop=True)
+    S['k'] = S.groupby('seg').cumcount(); S['n_in_rally'] = S.groupby('seg').i.transform('size')
+    S['is_last'] = (S.k == S.n_in_rally - 1).astype(int)
+    nxt = S.groupby('seg').i.shift(-1); prv = S.groupby('seg').i.shift(1)
+    S['dt_next'] = (nxt - S.i).fillna(-1); S['dt_prev'] = (S.i - prv).fillna(-1)
+    S['near'] = (S.side == 'near').astype(int)
+    def at(col, ii): ii = np.clip(np.nan_to_num(ii, nan=0).astype(int), 0, len(F) - 1); return F[col].values[ii]
+    for nm in ['n', 'f']:
+        for c in ['feetx', 'feety', 'h', 'lwup', 'rwup', 'relx', 'rely']:
+            S[f'{nm}_{c}'] = at(f'{nm}_{c}', S.i)
+    S['hit_feetx'] = np.where(S.near == 1, S.n_feetx, S.f_feetx); S['hit_feety'] = np.where(S.near == 1, S.n_feety, S.f_feety)
+    S['rcv_feetx'] = np.where(S.near == 1, S.f_feetx, S.n_feetx); S['rcv_feety'] = np.where(S.near == 1, S.f_feety, S.n_feety)
+    S['hit_wup'] = np.where(S.near == 1, np.fmax(S.n_lwup, S.n_rwup), np.fmax(S.f_lwup, S.f_rwup))
+    S['hit_rely'] = np.where(S.near == 1, S.n_rely, S.f_rely); S['hit_relx'] = np.where(S.near == 1, S.n_relx, S.f_relx)
+    for L in [0, 2, 4, 6, 8, 12]:
+        for c in ['sx', 'sy', 'vis']: S[f'{c}+{L}'] = at(c, S.i + L)
+        S[f'dsy+{L}'] = S[f'sy+{L}'] - S['sy+0']; S[f'dsx+{L}'] = S[f'sx+{L}'] - S['sx+0']
+    S['speed+2'] = at('speed', S.i + 2)
+    # landing estimate: receiver's feet at the next hit; last stroke: last tracked shuttle point of the window
+    nx = S.groupby('seg').i.shift(-1)
+    land_x = np.where(S.near == 1, at('f_feetx', nx), at('n_feetx', nx)); land_y = np.where(S.near == 1, at('f_feety', nx), at('n_feety', nx))
+    S['next_rcv_feetx'], S['next_rcv_feety'] = land_x, land_y
+    for c in ['dt_next', 'hit_feetx', 'hit_feety', 'rcv_feetx', 'rcv_feety', 'hit_wup', 'next_rcv_feetx', 'next_rcv_feety', 'speed+2']:
+        S[f'prev_{c}'] = S.groupby('seg')[c].shift(1)
+    return S
+
+TYPE_COLS = None
+def type_cols(S):
+    return [c for c in S.columns if c not in ('i', 'seg', 'src_frame', 'set', 'rally', 'side', 'match', 'type', 'hitter', 'gold_j', 'p',
+                                               'landing_cx', 'landing_cy', 'frame')]
+
+def match_gold(S, g, ratio, tol=3):
+    from rallychain.eval.scorers import match_strokes
+    S = S.copy(); S['type'] = None; S['gframe'] = np.nan
+    for (s, r), gg in g.groupby(['set', 'rally']):
+        sel = S.index[(S.set == s) & (S.rally == r)]
+        if not len(sel): continue
+        pf = list((S.loc[sel, 'src_frame'] / ratio).round()); gf = list(gg.frame_num)
+        for a, b in match_strokes(pf, gf, tol): S.loc[sel[a], 'type'] = gg.shot.iat[b]
+    return S
+
+def landing_xy(F, S, H):
+    """Landing in court units (detected-H frame)."""
+    import court2
+    lx, ly = S.next_rcv_feetx.values.copy(), S.next_rcv_feety.values.copy()
+    for k in np.where(S.is_last.values == 1)[0]:
+        idx = F.index[F.seg == S.seg.iat[k]]; idx = idx[idx > S.i.iat[k]]
+        v = idx[F.vis.values[idx] > 0]
+        if len(v):
+            x, y = court2.to_court(H, np.array([F.sx.iat[v[-1]] * framefeat.IMG_W]), np.array([F.sy.iat[v[-1]] * framefeat.IMG_H])); lx[k], ly[k] = x[0], y[0]
+    return lx, ly
+
+def identities(m, F, S):
+    """Map side -> player name per rally: 2-means on torso appearance across the match, then one bit of match metadata
+    (which player started on the near side, set 1) names the clusters."""
+    P = np.load(f'{WORK}/{m}/pose.npz')
+    if 'torso' not in P.files: return None
+    T = P['torso'][:len(F)]; segs = sorted(F.seg.unique()); D = {}
+    for sg in segs:
+        idx = np.where(F.seg.values == sg)[0]
+        d = [np.nanmedian(T[idx, s], 0) for s in (0, 1)]
+        if all(np.isfinite(x).all() for x in d): D[sg] = d
+    if len(D) < 4: return None
+    X = np.array([v for d in D.values() for v in d])
+    from sklearn.cluster import KMeans
+    km = KMeans(2, n_init=10, random_state=0).fit(X); c = km.cluster_centers_
+    orient = {}
+    for sg, (dn, df) in D.items():
+        a = np.linalg.norm(dn - c[0]) + np.linalg.norm(df - c[1]); b = np.linalg.norm(dn - c[1]) + np.linalg.norm(df - c[0])
+        orient[sg] = 0 if a <= b else 1   # 0: near is cluster 0
+    return orient
+
+_meta = None
+def start_near(m):
+    """Name of the player on the near side in set 1, from match metadata (downcourt) -- documented, one bit per match."""
+    global _meta
+    if _meta is None:
+        rows = []
+        for src in ['ShuttleSet/set', 'CoachAI-Challenge-IJCAI2023/ShuttleSet22/set']:
+            t = pd.read_csv(f'{DATA_ROOT}/{src}/match.csv'); t['match'] = t.video.map(norm_name); rows.append(t[['match', 'winner', 'loser', 'downcourt']])
+        _meta = pd.concat(rows).drop_duplicates('match').set_index('match')
+    r = _meta.loc[m]; return (r.winner, r.loser) if r.downcourt == 0 else (r.loser, r.winner)
+
+def run(split='A', seed=0, name='v0', matches=None):
+    gold = load_strokes(); assert not set(gold.match) & TEST
+    ms = matches or ready(); fold = dict(zip(FOLDS.match, FOLDS[f'fold_{split.lower()}']))
+    out_dir = f'{ROOT}/data/pred/{name}/{split}{seed}'; os.makedirs(out_dir, exist_ok=True)
+    import court2  # noqa
+    for f in sorted(set(fold[m] for m in ms)):
+        tr = [m for m in ms if fold[m] != f]; te = [m for m in ms if fold[m] == f]
+        if not tr: continue
+        clf, cols = fit_hit(tr, gold, seed)
+        # type model: trained on gold-timed strokes of training matches with perception features
+        TS = []
+        for m in tr:
+            F = frames(m, gold); g = gold[gold.match == m]; r, o = clk(m)
+            idx = pd.Series(np.arange(len(F)), index=F.src_frame.values)
+            gi = [(idx.get(int(round(x.frame_num * r)) + o), x) for x in g.itertuples()]
+            S = pd.DataFrame([dict(i=i, seg=F.seg.iat[i], src_frame=int(F.src_frame.iat[i]), set=x.set, rally=x.rally,
+                                   side='far' if x.player_location_cy < 480 else 'near', type=x.shot) for i, x in gi if i is not None])
+            TS.append(stroke_feats(F, S))
+        TS = pd.concat(TS); TS = TS[TS.type != 'unknown']; tc = type_cols(TS)  # 'unknown' is never a valid prediction
+        tclf = lgb.LGBMClassifier(n_estimators=400, learning_rate=0.05, num_leaves=31, subsample=0.8, subsample_freq=1,
+                                  colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type)
+        for m in te:
+            F = frames(m, gold); P = clf.predict_proba(F[cols]); S = decode(F, P)
+            if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
+            S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
+            H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
+            orient = identities(m, F, S); a, b = start_near(m)
+            if orient:
+                o1 = pd.Series(orient); ref = o1[F.loc[F.seg.isin(o1.index)].groupby('seg').set.first() == 1].mode()
+                ref = int(ref.iat[0]) if len(ref) else 0
+                near_name = {sg: (a if o == ref else b) for sg, o in orient.items()}
+            else:
+                near_name = {}
+            S['hitter'] = [ (near_name.get(sg, a) if sd == 'near' else ({a: b, b: a}[near_name.get(sg, a)]))
+                            for sg, sd in zip(S.seg, S.side)]
+            r, o = clk(m); S['frame'] = ((S.src_frame - o) / r).round().astype(int)   # label-clock frame numbers
+            S[['set', 'rally', 'frame', 'hitter', 'type', 'side', 'p', 'landing_cx', 'landing_cy']].to_csv(f'{out_dir}/{m}.csv', index=False)
+    return out_dir
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(); ap.add_argument('--split', default='A'); ap.add_argument('--seed', type=int, default=0); ap.add_argument('--name', default='v0')
+    a = ap.parse_args(); print(run(a.split, a.seed, a.name))
