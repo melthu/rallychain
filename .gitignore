@@ -48,3 +48,4 @@ results/review/
 results/oof/eval/
 results/sim/*.pkl
 logs/
+results/sim/cache/

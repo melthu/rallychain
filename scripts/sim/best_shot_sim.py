@@ -85,6 +85,8 @@ def main():
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--folds", type=int, nargs="+", default=list(range(N_FOLDS)))
     ap.add_argument("--skip-full", action="store_true")
+    ap.add_argument("--thr-extra", type=float, nargs="*", default=[0.2, 0.4],
+                    help="one-step only: greedy restricted to shots the model gives >= thr (overlap check)")
     a = ap.parse_args()
     d = end_table(dev_strokes("A"))
     assert_no_test(d.match); assert_no_canary(d.match)
@@ -122,13 +124,15 @@ def main():
         Q = q_all(Qm, st, crow)
         allowed = P >= THR
         best = np.where(allowed, Q, -np.inf).argmax(1)
+        best_hi = {t: np.where(P >= t, Q, -np.inf).argmax(1) for t in a.thr_extra}
         w = allowed / allowed.sum(1, keepdims=True)
         rnd = np.array([rng.choice(N_TYPES, p=w[i]) for i in range(len(w))])
         sid_order = st.rally_id.to_numpy()[crow]
         hitter = pd.Series(st.hitter.to_numpy()[crow], index=sid_order)
         res = {}
         for arm, force in [("behaviour", None), ("greedy", pd.Series(best, index=sid_order)),
-                           ("placebo", pd.Series(rnd, index=sid_order))]:
+                           ("placebo", pd.Series(rnd, index=sid_order))] + \
+                [(f"greedy_thr{t}", pd.Series(b, index=sid_order)) for t, b in best_hi.items()]:
             S = M.simulate(starts, np.random.default_rng(10_000 + f), n_rep=a.n_rep, force_first=force)
             wn = winner_of(S)
             base_sid = wn.index.str.rsplit("#s", n=1).str[0]
@@ -146,7 +150,7 @@ def main():
         if a.skip_full:
             continue
         # ---- full rally ----
-        serves = te[te.ball_round == 1]
+        serves = te.groupby("rally_id", sort=False).head(1)
         serves = serves[serves.rally_id.isin(te.groupby("rally_id").getpoint_player.last().dropna().index)]
         for who in ("server", "receiver"):
             player = serves.set_index("rally_id").hitter if who == "server" else serves.set_index("rally_id").opponent
@@ -171,8 +175,7 @@ def main():
                     ph = S[S.hitter.to_numpy() == player.reindex(S.mem_rid).to_numpy()]
                     ph = ph[ph.ball_round > 1]
                     mixes.append(ph.y.value_counts().rename(f"{who}_f{f}"))
-                    r2["len_greedy"] = S.groupby("rally_id").size().groupby(base).mean() if False else None
-            o2 = pd.DataFrame({k: v for k, v in r2.items() if v is not None})
+            o2 = pd.DataFrame(r2)
             o2["who"], o2["fold"] = who, f
             o2["match"] = serves.set_index("rally_id").match.reindex(o2.index).to_numpy()
             full.append(o2)
@@ -181,7 +184,7 @@ def main():
     os.makedirs("results/sim", exist_ok=True)
     one = pd.concat(one); one.to_csv("results/sim/best_shot_one_step.csv")
     out = {}
-    for arm in ("greedy", "placebo"):
+    for arm in ["greedy", "placebo"] + [f"greedy_thr{t}" for t in a.thr_extra]:
         diff = one[arm] - one.behaviour
         lo, hi = boot_ci(diff, one.match, rng)
         out[f"one_step_{arm}"] = dict(pts=100 * diff.mean(), lo=100 * lo, hi=100 * hi, n_states=len(one))

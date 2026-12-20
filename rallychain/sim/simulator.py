@@ -42,20 +42,27 @@ def hitter_frame_state(d: pd.DataFrame, flip: np.ndarray) -> np.ndarray:
     cu, cv = _rot(cx, cy, flip)
     pu, pv = _rot(d.player_location_cx.to_numpy(), d.player_location_cy.to_numpy(), flip)
     ou, ov = _rot(d.opponent_location_cx.to_numpy(), d.opponent_location_cy.to_numpy(), flip)
-    return np.stack([cu, cv, pu, pv, ou, ov], 1)
+    phase = np.minimum(d.ball_round.to_numpy(), 3).astype(float)   # serve / return / rally
+    return np.stack([cu, cv, pu, pv, ou, ov, phase], 1)
 
 
 class AnalogBank:
     """Real transitions of the training matches, indexed by (type, outcome)."""
 
-    def __init__(self, d: pd.DataFrame, med: pd.Series, k: int = 10, w=STATE_W):
+    def __init__(self, d: pd.DataFrame, med: pd.Series, k: int = 10, w=STATE_W, rel=False,
+                 nan_far=False, phase=False):
         from sklearn.neighbors import NearestNeighbors
         d = d.reset_index(drop=True)
-        self.k, self.w = k, w
+        self.k, self.w, self.rel, self.nan_far, self.phase = k, w, rel, nan_far, phase
         flip = _hitter_flip(d)
-        S = hitter_frame_state(d, flip)
+        S = self._state(hitter_frame_state(d, flip))
         self.mu = np.nanmean(S, 0); self.sd = np.nanstd(S, 0)
-        Z = np.where(np.isnan(S), 0.0, (S - self.mu) / self.sd) * w
+        if rel:
+            w = np.r_[w, 1.0, 1.0]
+        if phase:
+            w = np.r_[w, 3.0]
+        self.w = w
+        Z = self._z(S)
         lu, lv = _rot(d.landing_cx.to_numpy(), d.landing_cy.to_numpy(), flip)
         nxt = d.groupby("rally_id", sort=False)
         n_pu, n_pv = _rot(nxt.player_location_cx.shift(-1).to_numpy(), nxt.player_location_cy.shift(-1).to_numpy(), flip)
@@ -69,7 +76,12 @@ class AnalogBank:
             P[c] = d[c].to_numpy()
         ok = (d.o >= 0).to_numpy() & (d.y < N_TYPES).to_numpy()
         self.payload = P.reset_index(drop=True)
-        self.Z = Z
+        # for stitching: the bank row's successor in the same real rally, and its (type, outcome)
+        rid = d.rally_id.to_numpy()
+        self.succ = np.where(np.r_[rid[1:] == rid[:-1], False], np.arange(len(d)) + 1, -1)
+        self.succ[self.succ >= 0] = np.where(ok[self.succ[self.succ >= 0]], self.succ[self.succ >= 0], -1)
+        self.by, self.bo, self.bh = d.y.to_numpy(), d.o.to_numpy(), d.hitter.to_numpy()
+        self.Z, self.ok = Z, ok
         self.groups, self.nn = {}, {}
         y, o = d.y.to_numpy(), d.o.to_numpy()
         from ..lgbm_fe import GROUPS
@@ -89,11 +101,54 @@ class AnalogBank:
             if len(idx) >= 1:
                 self.nn[key] = NearestNeighbors(n_neighbors=min(k, len(idx))).fit(Z[idx])
 
-    def sample(self, S: np.ndarray, y: np.ndarray, o: np.ndarray, rng) -> pd.DataFrame:
-        Z = np.where(np.isnan(S), 0.0, (S - self.mu) / self.sd) * self.w
-        pick = np.zeros(len(S), int)
-        for yy, oo in set(zip(y.tolist(), o.tolist())):
-            m = np.flatnonzero((y == yy) & (o == oo))
+    def _state(self, S):
+        """Columns 0-5 geometry, 6 phase. rel: add the contact point relative to the hitter (reach /
+        backhand side). phase: keep the serve / return / rally phase (weight 3 after scaling)."""
+        G = S[:, :6]
+        if self.rel:
+            G = np.c_[G, S[:, 0] - S[:, 2], S[:, 1] - S[:, 3]]
+        if self.phase:
+            G = np.c_[G, S[:, 6]]
+        return G
+
+    def _z(self, S):
+        Z = (S - self.mu) / self.sd
+        # nan_far: a missing field only matches a missing field (else missing = average, a hub)
+        Z = np.where(np.isnan(S), 8.0 if self.nan_far else 0.0, Z)
+        return Z * self.w
+
+    def sample(self, S: np.ndarray, y: np.ndarray, o: np.ndarray, rng, prev=None, stitch=0.0,
+               hitters=None, player=False) -> tuple[pd.DataFrame, np.ndarray]:
+        """prev: bank row used for each rally's previous stroke (-1 none). stitch: probability of
+        continuing that real rally (its next stroke) when it has the same type and outcome.
+        player: look first among the same hitter's strokes (if >= k of them)."""
+        Z = self._z(self._state(S))
+        pick = np.full(len(S), -1)
+        if prev is not None and stitch > 0:
+            nxt = np.where(prev >= 0, self.succ[np.maximum(prev, 0)], -1)
+            okn = (nxt >= 0)
+            okn[okn] &= (self.by[nxt[okn]] == y[okn]) & (self.bo[nxt[okn]] == o[okn])
+            okn &= rng.random(len(S)) < stitch
+            pick[okn] = nxt[okn]
+        todo = pick < 0
+        if player and hitters is not None:
+            for h in set(hitters[todo].tolist()):
+                for yy, oo in set(zip(y[todo & (hitters == h)].tolist(), o[todo & (hitters == h)].tolist())):
+                    key = ("p", h, yy, oo)
+                    if key not in self.groups:
+                        sel = np.flatnonzero((self.bh == h) & (self.by == yy) & (self.bo == oo) & self.ok)
+                        self.groups[key] = sel
+                        if len(sel) >= self.k:
+                            from sklearn.neighbors import NearestNeighbors
+                            self.nn[key] = NearestNeighbors(n_neighbors=self.k).fit(self.Z[sel])
+                    if len(self.groups[key]) < self.k:
+                        continue
+                    m = np.flatnonzero(todo & (hitters == h) & (y == yy) & (o == oo))
+                    _, nb = self.nn[key].kneighbors(Z[m])
+                    pick[m] = self.groups[key][nb[np.arange(len(m)), rng.integers(0, nb.shape[1], len(m))]]
+            todo = pick < 0
+        for yy, oo in set(zip(y[todo].tolist(), o[todo].tolist())):
+            m = np.flatnonzero(todo & (y == yy) & (o == oo))
             for key in (("t", yy, oo), ("g", int(self.grp[yy]), oo), ("o", oo)):
                 if key in self.groups and len(self.groups[key]) >= min(self.k, 5):
                     break
@@ -101,7 +156,7 @@ class AnalogBank:
             _, nb = self.nn[key].kneighbors(Z[m])
             choice = nb[np.arange(len(m)), rng.integers(0, nb.shape[1], len(m))]
             pick[m] = idx[choice]
-        return self.payload.iloc[pick].reset_index(drop=True)
+        return self.payload.iloc[pick].reset_index(drop=True), pick
 
 
 def _inner_es(matches, seed):
@@ -114,7 +169,9 @@ class FoldModels:
     """Everything the simulator needs, fit on the training matches of one fold."""
 
     def __init__(self, d: pd.DataFrame, test_fold: int, seed: int = 0, threads: int = 4,
-                 end_blocks=FE5, end_extra=None, end_params=None, g1_blocks=FE5, k=10):
+                 end_blocks=FE5, end_extra=None, end_params=None, g1_blocks=FE5, k=10,
+                 state_w=None, rel=False, nan_far=False, phase=False, stitch=0.0, player=False,
+                 cache_key=None):
         import lightgbm as lgb
         from ..eval.models import END_PARAMS
         from ..lgbm_features import PARAMS, REG
@@ -129,10 +186,20 @@ class FoldModels:
         X = build_fe(d, g1_blocks, "contact", 3)
         self.g1_cols = list(X.columns)
         t = d.is_target.to_numpy()
+        import os
+        cpath = None
+        if cache_key:
+            os.makedirs("results/sim/cache", exist_ok=True)
+            cpath = f"results/sim/cache/{cache_key}_f{test_fold}_s{seed}_{'+'.join(g1_blocks)}_{end_extra}_{end_params}"
         prm = dict(PARAMS, **REG, seed=seed, num_threads=threads)
-        self.g1 = lgb.train(prm, lgb.Dataset(X[fit & t], d.y[fit & t]), 4000,
+        if cpath and os.path.exists(cpath + ".g1"):
+            self.g1 = lgb.Booster(model_file=cpath + ".g1")
+        else:
+            self.g1 = lgb.train(prm, lgb.Dataset(X[fit & t], d.y[fit & t]), 4000,
                             valid_sets=[lgb.Dataset(X[es & t], d.y[es & t])],
                             callbacks=[lgb.early_stopping(50, verbose=False)])
+            if cpath:
+                self.g1.save_model(cpath + ".g1", num_iteration=self.g1.best_iteration)
         XE = X.copy(); XE["shot_now"] = shot_now(d.y)
         self.end_extra = end_extra
         if end_extra:
@@ -142,15 +209,22 @@ class FoldModels:
         self.end_cols = list(XE.columns)
         e = d.is_end_target.to_numpy()
         prm = dict(END_PARAMS, **(end_params or {}), seed=seed, num_threads=threads)
-        self.end = lgb.train(prm, lgb.Dataset(XE[fit & e], d.o[fit & e]), 4000,
-                             valid_sets=[lgb.Dataset(XE[es & e], d.o[es & e])],
-                             callbacks=[lgb.early_stopping(50, verbose=False)])
+        if cpath and os.path.exists(cpath + ".end"):
+            self.end = lgb.Booster(model_file=cpath + ".end")
+        else:
+            self.end = lgb.train(prm, lgb.Dataset(XE[fit & e], d.o[fit & e]), 4000,
+                                 valid_sets=[lgb.Dataset(XE[es & e], d.o[es & e])],
+                                 callbacks=[lgb.early_stopping(50, verbose=False)])
+            if cpath:
+                self.end.save_model(cpath + ".end", num_iteration=self.end.best_iteration)
         # serve type | server, shrunk to the tour mix
         s = d[tr & (d.ball_round == 1).to_numpy() & (d.y < N_TYPES).to_numpy()]
         self.serve_glob = np.bincount(s.y, minlength=N_TYPES) + 0.5
         self.serve_glob = self.serve_glob / self.serve_glob.sum()
         self.serve_cnt = {h: np.bincount(g.y, minlength=N_TYPES) for h, g in s.groupby("hitter")}
-        self.bank = AnalogBank(d[tr], self.med, k=k)
+        self.stitch, self.player = stitch, player
+        self.bank = AnalogBank(d[tr], self.med, k=k, w=STATE_W if state_w is None else np.asarray(state_w), rel=rel,
+                               nan_far=nan_far, phase=phase)
         self.X_real, self.XE_real = X, XE
 
     def serve_P(self, hitters) -> np.ndarray:
@@ -200,12 +274,13 @@ class FoldModels:
         for c in ["landing_cx", "landing_cy"] + ROW_COPY:
             cur.loc[lastr, c] = np.nan
         cur["sim_step"] = np.where(lastr, 0, -1)
+        cur["analog"] = -1
         force = None
         if force_first is not None:
             ff = force_first if isinstance(force_first, pd.Series) else \
                 pd.Series(np.asarray(force_first), index=base._sid[last].to_numpy())
             force = cur.rally_id.str.rsplit("#s", n=1).str[0].map(ff).to_numpy()
-        cur = cur[SIM_COLS + ["sim_step"]].copy()
+        cur = cur[SIM_COLS + ["sim_step", "analog"]].copy()
         active = cur
         done = []
         step = 0
@@ -241,7 +316,10 @@ class FoldModels:
             active.iloc[rows, active.columns.get_loc("o")] = ov
             flip = _hitter_flip(active)
             S = hitter_frame_state(active, flip)[rows]
-            A = self.bank.sample(S, yv, ov, rng)
+            prev = active.groupby("rally_id", sort=False).analog.shift(1).fillna(-1).astype(int).to_numpy()[rows]
+            A, pk = self.bank.sample(S, yv, ov, rng, prev=prev, stitch=self.stitch,
+                                     hitters=active.hitter.to_numpy()[rows], player=self.player)
+            active.iloc[rows, active.columns.get_loc("analog")] = pk
             fl = flip[rows]
             lx, ly = _rot(A.lu.to_numpy(), A.lv.to_numpy(), fl)
             active.iloc[rows, active.columns.get_loc("landing_cx")] = lx
@@ -268,11 +346,12 @@ class FoldModels:
                 new["opponent_location_area"] = a.n_op_area.to_numpy()
                 new["hit_height"] = a.n_hit_height.to_numpy()
                 gap = np.nan_to_num(a.n_gap.to_numpy(), nan=1.0)
-                new["frame_num"] = new.frame_num.to_numpy() + gap * new.match.map(self.med).to_numpy()
+                new["frame_num"] = np.round(new.frame_num.to_numpy() + gap * new.match.map(self.med).to_numpy())
                 new["y"], new["o"] = UNKNOWN_ID, -1
                 for c in ["landing_cx", "landing_cy"] + ROW_COPY:
                     new[c] = np.nan
                 new["sim_step"] = step + 1
+                new["analog"] = -1
             ended = set(active.rally_id.to_numpy()[rows[~cont]])
             fin = active.rally_id.isin(ended).to_numpy()
             done.append(active[fin])
