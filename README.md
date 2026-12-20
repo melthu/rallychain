@@ -79,7 +79,7 @@ Entries marked * are proposed and not yet confirmed.
 | 1 Next shot | P(type) · p(xy \| type); P(o \| a, h) | Stroke t+1 and its outcome | NLL of the played type (1.299), then of its outcome | Top-1 ≥ 50%; top-3 ≥ 88%; NLL ≤ 1.27; ECE ≤ 2% | Top-3 plausible ≥ 90% |
 | 2 Best shot | V(s); Q(s,a) = P(winner) + P(in)·(1 − E[V(s′)]); a* = argmax Q over options with ≥ 5% support | Rally winner (V); DR estimate (a*) | Log loss of V (0.689) | V: AUC ≥ 0.56, ECE ≤ 2%; a*: DR gain ≥ 2 pts, 95% CI > 0 | Advice sound ≥ 70% |
 | 3 Policy | π(a \| s), kept close to professional play | DR estimate; simulated vs real rallies | DR win-rate gain at fixed closeness to pro play* | Simulated stats within 2 pts of real; real-vs-sim AUC ≤ 0.60; gain ≥ 3 pts | Fake spotted ≤ 60% |
-| 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches | Re-identification top-5 of 27 | ≥ 60% (chance 19%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
+| 4 Playstyle | Profile z ± uncertainty per player | Same player, other half of matches (features residualised on gender, year, dataset) | Re-identification top-5 of 28 | ≥ 60% (chance 18%); split-half r ≥ 0.6; ARI ≥ 0.6 | Profiles ring true |
 | 5 Tailored | Models 1–3 with a shrunk per-player adapter | Player's held-out matches | NLL gain vs shared model | Gain > 0 for ≥ 80% of players with ≥ 5 matches; none worse by > 0.01 | Blind A/B |
 | Video gap | NLL(x̂) − NLL(x) for a fixed small model | Real outcomes on every labelled stroke | Not climbed (guardrail) | Next-shot top-1 within 2 pts of x | — |
 
@@ -117,13 +117,31 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
 
 **Other goals.**
 
-* **Playstyles:** 27 players fall into 4 style families. Shot choice is stable across matches
-  (split-half r 0.6–0.8).
+* **Playstyles:** 27 players fall into 4 style families (Appendix F). Table 3 scores the profiles
+  on the 72 tuning matches: 28 players with ≥ 2 matches, 100 random match halves.
+
+**Table 3. Playstyle profiles (re-identification from half of a player's matches).**
+
+| Profile | Re-ID top-5 | Split-half r | ARI |
+|---|---|---|---|
+| Gender, year and dataset only (control, no play) | 68.3% | 0.72 | 0.61 |
+| 11 shot-choice and outcome measures (incumbent) | 56.7% | 0.27 | 0.05 |
+| + tempo and court position, learned feature weights | 61.6% | 0.29 | 0.16 |
+| *Gate* | ≥ 60% | ≥ 0.6 | ≥ 0.6 |
+
+  The control row uses the raw protocol and passes two gates without any play data, so every other
+  row is residualised on those three facts. The best candidate gains 4.8 ± 3.6 points (7.1 ± 4.1
+  with tournament-disjoint halves), below the 2 SE accept rule; the incumbent stands.
 * **Perception:** shuttle tracking reaches precision 0.90 and recall 0.85 within 10 px. Shot type
   from geometry reaches 77.8% top-1 given true hits.
 * **Policies and tailoring:** scorers exist, but there are no models yet.
 
 ## 6. Discussion
+
+* Playstyle gates are not met. Most players have 2–4 tuning matches, so a half-profile often rests on
+  one match, and opponent and match conditions dominate it. Shot labels and shuttle speeds also
+  correlate between the two players of a match (r 0.4–0.7 for smash, half smash, clear), which
+  points to match-level conditions or annotation differences.
 
 * Next-shot prediction is near its NLL gate, and most of the gain comes from match-level context.
 * Rally outcome is close to chance until the last two strokes. Video features such as shuttle speed
@@ -140,6 +158,7 @@ python scripts/eval/selftest.py                                        # scorers
 python scripts/eval/run.py g1 lgbm_contact --splits A B --seeds 0 1 2   # score a model
 python scripts/eval/compare.py g1 <candidate>                          # accept rule
 python scripts/eval/status.py                                          # result tables
+G4_INCUMBENT=style11 python analysis/playstyles/g4_climb.py style11+tempo@diag  # playstyle (G4)
 ```
 
 To add a model, register it in `rallychain/eval/models.py` as `fit_predict(table, test_fold, seed)`.
@@ -628,3 +647,24 @@ player about to hit is on the bottom half; a rotation, not a mirror):
 
 Rules: dev matches only; never the 14 locked test matches or the 8 canary matches
 (`make_g1_batch.py` skips the canary list by default).
+
+## Appendix F. Playstyle climb (Dec 20)
+
+Code: `analysis/playstyles/g4_climb.py`; scorer `score_g4` in `rallychain/eval/scorers.py` (ties
+in distance now count as random, not as hits). Protocol: for each player with ≥ 2 tuning matches,
+matches are split at random into two halves (100 repeats, fixed seeds); a profile is computed per
+half; every feature is regressed on the half's gender, mean year and ShuttleSet22 share (pooled over
+all halves, no player identity) and replaced by its residual. Re-identification compares half A
+with every player's half B in z-scored Euclidean distance. The accept rule treats players as units:
+paired per-player top-5 gain > 2 SE on match halves and > 1 SE on tournament-disjoint halves.
+
+| Idea | Result (match halves; first five rows screened at 20 repeats before residualising) |
+|---|---|
+| Shot-family mix per hitter zone (24 to 101 features), with or without shrinkage to the tour mean | Worse (top-5 46–53%) |
+| Reply mix given the incoming shot | Worse (40–46%) |
+| Choice over expected, expectation from the G1 LightGBM (out of fold) | Invalid: the model learns each player from their other matches, so halves anti-correlate (r < 0) |
+| Choice over expected, leave-player-out count model | Worse (48–55%) |
+| Tempo (time to reply, shuttle speed by shot), base position, handedness proxies | +10.5 ± 3.8 pts raw, but mostly era and gender: +1 pt after residualising |
+| Per-feature weights 1/within-player variance, learned on other players (residualised) | +1 pt alone; +4.8 ± 3.6 pts with tempo (not accepted) |
+| Full Mahalanobis metric (shrunk within-player covariance) | Worse (overfits 21 training players) |
+
