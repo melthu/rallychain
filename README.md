@@ -106,8 +106,12 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
 | Transformer + match memory | 1.345 | 46.7% | 85.0% | 2.1% |
 | Blend of the two above | 1.299 | 48.4% | 86.6% | 1.0% |
 | LightGBM + hitter frame, rally, match memory | 1.269 | 49.5% | 87.6% | 1.8% |
-| + second memory block, tempo (incumbent) | 1.246 | 50.4% | 88.3% | 1.5% |
+| + second memory block, tempo (lgbm_fe5) | 1.246 | 50.4% | 88.3% | 1.5% |
+| lgbm_fe5 + within-match player adapter (Table 4; incumbent)* | 1.229 | 50.9% | 88.7% | 1.6% |
 | *Gate* | ≤ 1.27 | ≥ 50% | ≥ 88% | ≤ 2% |
+
+\* Scored on refits of lgbm_fe5 with nested folds (shared NLL 1.248 on the same rows); gain 0.019
+over that refit.
 
 **Table 2. Rally win probability.**
 
@@ -135,7 +139,26 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
   with tournament-disjoint halves), below the 2 SE accept rule; the incumbent stands.
 * **Perception:** shuttle tracking reaches precision 0.90 and recall 0.85 within 10 px. Shot type
   from geometry reaches 77.8% top-1 given true hits.
-* **Policies and tailoring:** scorers exist, but there are no models yet.
+* **Tailoring:** the shared model (lgbm_fe5) is frozen; adapters add a shrunk offset to its logits.
+  Shrinkage is chosen by inner CV on nested out-of-fold logits, so no fold sees its own labels.
+  Eligible players: ≥ 5 of the 72 tuning matches (10 players).
+
+**Table 4. Next shot tailored to a player (gain = shared NLL − tailored NLL on held-out matches).**
+
+| Adapter | Mean gain | Players gaining | Worst loss |
+|---|---|---|---|
+| Per-player offset learned from the player's other matches | −0.0005 | 37% | 0.002 |
+| Offset learned online from the player's earlier rallies in this match | +0.0143 | 93% | 0.000 |
+| + offset per previous shot type, older rallies down-weighted (incumbent) | +0.0173 | 93% | 0.000 |
+| *Gate* | > 0 | ≥ 80% | ≤ 0.01 |
+
+  Cross-match adaptation does not help: residuals of one player in different matches are slightly
+  anti-correlated (−0.0006 ± 0.0002), against +0.003 for two halves of one match, and the gain with
+  1, 2, 4 or 8 matches seen is −0.0004, −0.0005, −0.0006, −0.0011. The online adapter is causal and
+  learns within the match: gain 0 at rally 1, +0.005 by rallies 7–11, +0.027 after rally 42. Both
+  steps pass the accept rule on splits A and B (5/5 folds). Canary: NLL 1.239 → 1.222, 13 of 14
+  players gain.
+* **Policies:** the scorer exists, but there is no model yet.
 
 ## 6. Discussion
 
@@ -145,7 +168,9 @@ The table reports 72 tuning matches, split A, averaged over 3 seeds. Split B agr
   points to match-level conditions or annotation differences.
 
 * Next-shot prediction passes its NLL, top-1, top-3 and ECE gates. The landing gate is not yet
-  measured. Most of the gain comes from match-level context and tempo.
+  measured. Most of the gain comes from match-level context and tempo. Player style, as seen through
+  shot labels, is specific to the match: what transfers is learned from the current match, not from a
+  player's history.
 * Rally outcome is close to chance until the last two strokes. Video features such as shuttle speed
   and height may be required, so best-shot results are preliminary.
 * Perception is the critical dependency. Next steps are a learned hit detector and measuring stroke
