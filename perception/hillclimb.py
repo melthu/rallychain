@@ -1,0 +1,25 @@
+"""Run a perception config (CFG overrides) on split A and B x 3 seeds, score with the G6 scorer on the processed matches,
+and log each run to the ledger as goal g6. Model names carry the match-set size (e.g. v0@52) so decisions compare like
+with like.  python perception/hillclimb.py <model> '<json overrides>' [--decide <incumbent>] [--baseline]"""
+import sys, os, json, glob, argparse
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/perception', ROOT]
+import pandas as pd, strokes, evaluate
+from rallychain.eval import ledger, accept
+
+def run_all(model, over, seeds=(0, 1, 2), splits=('A', 'B')):
+    ms = strokes.ready(); strokes.CFG.update(over); G = evaluate.gold_table(); G = G[G.match.isin(ms)]
+    for sp in splits:
+        for sd in seeds:
+            d = strokes.run(sp, sd, f'{model}', ms)
+            pred = {os.path.basename(f)[:-4]: pd.read_csv(f) for f in glob.glob(f'{d}/*.csv')}
+            r = evaluate.score(pred, sp, gold=G)
+            ledger.append('run', goal='g6', model=model, split=sp, seed=sd, cfg=dict(strokes.CFG), matches=len(ms),
+                          overall={k: v for k, v in r['overall'].items() if isinstance(v, (int, float))}, per_fold=r['per_fold'])
+            print(model, sp, sd, round(r['overall']['stroke_f1'], 4), round(r['overall']['landing_median_m'], 3), flush=True)
+
+if __name__ == '__main__':
+    ap = argparse.ArgumentParser(); ap.add_argument('model'); ap.add_argument('over', nargs='?', default='{}')
+    ap.add_argument('--decide'); ap.add_argument('--baseline', action='store_true'); a = ap.parse_args()
+    run_all(a.model, json.loads(a.over))
+    if a.baseline: ledger.append('baseline', goal='g6', model=a.model, note='perception v0 (LightGBM hit/type on TrackNetV3 + YOLO11 pose)')
+    if a.decide: print(json.dumps(accept.decide('g6', a.model, a.decide), indent=1, default=float))
