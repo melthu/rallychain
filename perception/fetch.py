@@ -16,7 +16,7 @@ for r in man.itertuples():
     if used > CAP_GB: print('cache full', used); break
     import time
     for attempt in range(5):  # YouTube bot checks come and go: back off 10, 20, 40, 80 min
-        rc = subprocess.run([f'{ROOT}/.venv/bin/yt-dlp', '-q', '--no-progress', '--sleep-requests', '2', '-f', '136/bv*[height<=720][vcodec^=avc1]',
+        rc = subprocess.run([f'{ROOT}/.venv/bin/yt-dlp', '-q', '--no-progress', '--sleep-requests', '2', *(['--cookies-from-browser', os.environ['YT_COOKIES_BROWSER']] if os.environ.get('YT_COOKIES_BROWSER') else []), '-f', '136/bv*[height<=720][vcodec^=avc1]',
                              '-o', out, r.url]).returncode
         if rc == 0: break
         print(r.match, f'download failed (attempt {attempt + 1}), backing off', flush=True); time.sleep(600 * 2 ** attempt)
