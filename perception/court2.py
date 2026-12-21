@@ -33,7 +33,8 @@ def floor_mask(img):
 
 def line_mask2(img, fl, local=False):
     """Court lines relative to the floor's own brightness (works in dim halls): thin, brighter and less saturated than floor."""
-    hls = cv2.cvtColor(img, cv2.COLOR_BGR2HLS); L, S = hls[..., 1].astype(np.float32), hls[..., 2].astype(np.float32)
+    hls = cv2.cvtColor(img, cv2.COLOR_BGR2HLS); L = hls[..., 1].astype(np.float32)
+    S = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1].astype(np.float32)  # HSV saturation: HLS saturation blows up to 255 on near-white pixels
     inside = fl > 0; Lf = np.median(L[inside]); Sf = np.median(S[inside])
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY).astype(np.float32)
     th = cv2.morphologyEx(g, cv2.MORPH_TOPHAT, np.ones((9, 9))) > max(12, 0.15 * Lf)
