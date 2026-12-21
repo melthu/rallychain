@@ -89,8 +89,7 @@ def run(match, keep_video=False):
         import preview; preview.run(match)
     except Exception as e: print('preview failed', e)
     open(f'{W_}/features.done', 'w').write('ok')
-    if not keep_video:
-        os.remove(clip)
+    if not keep_video:  # rally clip is kept (mel, Dec 21: ~3 GB for finetune frames); the full source video goes
         if os.path.exists(vid): os.remove(vid)
 
 if __name__ == '__main__':
