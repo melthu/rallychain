@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(ends_rule=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -122,6 +122,27 @@ def identities(m, F, S):
         orient[sg] = 0 if a <= b else 1   # 0: near is cluster 0
     return orient
 
+def ends_rule(F, orient):
+    """Change of ends: players swap ends every set and once in set 3 (when the leader reaches 11). Returns seg -> 0/1 flip
+    relative to set 1. The set-3 switch rally is placed where appearance (orient) agrees best, if appearance agrees with the
+    rule on sets 1-2; otherwise at the 16th rally (a typical first-to-11 point)."""
+    R = F.groupby('seg').agg(set=('set', 'first'), rally=('rally', 'first')).sort_values(['set', 'rally'])
+    flip = {sg: (0 if st == 1 else 1) for sg, st in zip(R.index, R.set)}
+    s3 = R[R.set == 3].index.tolist(); trust = False
+    if orient:
+        both = [sg for sg in R.index if sg in orient and R.set[sg] in (1, 2)]
+        if both:
+            agree = np.mean([orient[sg] == flip[sg] for sg in both]); agree = max(agree, 1 - agree); trust = agree > 0.9
+            g = 0 if np.mean([orient[sg] == flip[sg] for sg in both]) >= 0.5 else 1   # appearance label of "set-1 orientation"
+    if s3:
+        cands = range(min(10, len(s3)), len(s3) + 1)
+        if trust:
+            sc = lambda k: sum((orient[sg] ^ g) == (0 if i < k else 1) for i, sg in enumerate(s3) if sg in orient)  # noqa: E731
+            k = max(cands, key=sc)
+        else: k = min(15, len(s3))
+        for i, sg in enumerate(s3): flip[sg] = 0 if i < k else 1
+    return flip
+
 _meta = None
 def start_near(m):
     """Name of the player on the near side in set 1, from match metadata (downcourt) -- documented, one bit per match."""
@@ -160,7 +181,9 @@ def run(split='A', seed=0, name='v0', matches=None):
             S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
             H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
             orient = identities(m, F, S); a, b = start_near(m)
-            if orient:
+            if CFG.get('ends_rule'):
+                near_name = {sg: (a if fl == 0 else b) for sg, fl in ends_rule(F, orient).items()}
+            elif orient:
                 o1 = pd.Series(orient); ref = o1[F.loc[F.seg.isin(o1.index)].groupby('seg').set.first() == 1].mode()
                 ref = int(ref.iat[0]) if len(ref) else 0
                 near_name = {sg: (a if o == ref else b) for sg, o in orient.items()}
