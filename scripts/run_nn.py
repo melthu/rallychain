@@ -51,6 +51,13 @@ CONFIGS = {
     # C modules on the tuned A, one at a time, then together
     "C_players": dict(BASE, players=True),
     "C_memory": dict(BASE, memory=True),
+    # Dec 20 hillclimb: C_memory + engineered per-stroke inputs (rallychain/lgbm_fe.py blocks) in ctx
+    "C_memory_x": dict(BASE, memory=True, extra=("rally", "memory", "tempo")),
+    "A_x": dict(BASE, extra=("rally", "memory", "tempo")),
+    "C_memory_xs_loop": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True,
+                             layers=1, loops=3),
+    "C_memory_xs_land3": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True, w_land=3.0),
+    "C_memory_xs": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True),
     "C_players_memory": dict(BASE, players=True, memory=True),
     "C_gru_players": dict(BASE, kind="gru", players=True),
     "C_gru_memory": dict(BASE, kind="gru", memory=True),
@@ -119,7 +126,8 @@ def build_model(cfg, n_players, fit_rs, match_ids, pids, seed):
                            n_players=n_players if cfg.get("players") else 0, memory=cfg.get("memory", False),
                            window=cfg.get("window"), contact=cfg.get("contact", True),
                            pressure=cfg.get("pressure", True), drop=cfg.get("drop", 0.1),
-                           p_mask=cfg.get("p_mask", 0.1), w_land=cfg.get("w_land", 1.0), ls=cfg.get("ls", 0.0))
+                           p_mask=cfg.get("p_mask", 0.1), w_land=cfg.get("w_land", 1.0), ls=cfg.get("ls", 0.0),
+                           n_ctx=cfg.get("n_ctx", 9), extra_skip=cfg.get("extra_skip", False), loops=cfg.get("loops", 1))
     ae = StrokeAE(d=96, zdim=32, vq=cfg.get("vq", 0))
     ep = cfg.get("pretrain", 15)
     if ep:  # stage 1: masked stroke autoencoder on the fold's training strokes only
@@ -139,7 +147,7 @@ def build_model(cfg, n_players, fit_rs, match_ids, pids, seed):
 def gather(model, rs, match_ids, pids, by_match):
     """Predictions for every target stroke in rs: P (N,18), landing summary, row idx."""
     model.eval()
-    out = {k: [] for k in ["P", "y", "idx", "land_true", "land_mean", "land_mode_true", "land_nll"]}
+    out = {k: [] for k in ["P", "y", "idx", "land_true", "land_mean", "land_mode_true", "land_nll", "land_mix"]}
     with torch.no_grad():
         for sub, b in batches(rs, 128, None, by_match, match_ids, pids, shuffle=False):
             P, h = model.predict(b)
@@ -154,6 +162,8 @@ def gather(model, rs, match_ids, pids, by_match):
             logw, mu, sig = model.head.mixture(hm.unsqueeze(1).expand(-1, N_TYPES, -1), allt)
             mean_t = (logw.exp().unsqueeze(-1) * mu).sum(-2)  # (n, 18, 2)
             out["land_mean"].append((Pm.unsqueeze(-1) * mean_t).sum(1).numpy())
+            # full per-type landing mixture (n, 18, k, 5) = [log w, mu_u, mu_v, sig_u, sig_v] in normalised coords
+            out["land_mix"].append(torch.cat([logw.unsqueeze(-1), mu, sig], -1).numpy().astype(np.float32))
             yt = b["y"][m]
             out["land_mode_true"].append(mean_t[torch.arange(n), yt].numpy())
             lt = b["land"][m]; lk = b["land_known"][m]

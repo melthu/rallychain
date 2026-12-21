@@ -17,14 +17,64 @@
       "primary": "nll",
       "lower_is_better": true,
       "gates": [
-        {"metric": "top1", "op": ">=", "value": 0.50},
-        {"metric": "top3", "op": ">=", "value": 0.88},
-        {"metric": "nll", "op": "<=", "value": 1.27},
-        {"metric": "landing_median_m", "op": "<=", "value": 1.40},
-        {"metric": "ece", "op": "<=", "value": 0.02},
-        {"metric": "folds_better_than_ref", "op": ">=", "value": 5, "ref": "lgbm_contact"}
+        {
+          "metric": "top1",
+          "op": ">=",
+          "value": 0.5
+        },
+        {
+          "metric": "top3",
+          "op": ">=",
+          "value": 0.88
+        },
+        {
+          "metric": "nll",
+          "op": "<=",
+          "value": 1.27
+        },
+        {
+          "metric": "landing_median_m",
+          "op": "<=",
+          "value": 2.0,
+          "note": "end to end (full prediction). mel Dec 20: 2.0 m for shot-record models; 1.40 m returns once video features exist"
+        },
+        {
+          "metric": "ece",
+          "op": "<=",
+          "value": 0.02
+        },
+        {
+          "metric": "folds_better_than_ref",
+          "op": ">=",
+          "value": 5,
+          "ref": "lgbm_contact"
+        }
       ],
-      "mel_check": {"what": "actual shot plausible in top 3", "n": 40, "pass": 0.90}
+      "mel_check": {
+        "what": "actual shot plausible in top 3",
+        "n": 40,
+        "pass": 0.9
+      }
+    },
+    "g1b": {
+      "name": "Rally end (outcome of a shot)",
+      "unit": "stroke with known type and outcome",
+      "primary": "logloss",
+      "lower_is_better": true,
+      "gates": [
+        {
+          "metric": "ece",
+          "op": "<=",
+          "value": 0.02
+        },
+        {
+          "metric": "end_ece",
+          "op": "<=",
+          "value": 0.02,
+          "note": "calibration of P(rally ends on this stroke)"
+        }
+      ],
+      "_doc": "Eval row 1b (proposed, Dec 20): P(continue / winner / out / net | shot played, state at contact). Feeds the G3 simulator. Gates proposed by Claude, not yet signed off by mel."
     },
     "g2": {
       "name": "Best shot (rally win probability)",
@@ -32,11 +82,28 @@
       "primary": "logloss",
       "lower_is_better": true,
       "gates": [
-        {"metric": "auc", "op": ">=", "value": 0.56},
-        {"metric": "ece", "op": "<=", "value": 0.02},
-        {"metric": "dr_gain_pts", "op": ">=", "value": 2.0, "note": "doubly-robust policy gain, CI lower bound > 0"}
+        {
+          "metric": "auc",
+          "op": ">=",
+          "value": 0.56
+        },
+        {
+          "metric": "ece",
+          "op": "<=",
+          "value": 0.02
+        },
+        {
+          "metric": "dr_gain_pts",
+          "op": ">=",
+          "value": 2.0,
+          "note": "doubly-robust policy gain, CI lower bound > 0"
+        }
       ],
-      "mel_check": {"what": "advice sound", "n": 30, "pass": 0.70}
+      "mel_check": {
+        "what": "advice sound",
+        "n": 30,
+        "pass": 0.7
+      }
     },
     "g3": {
       "name": "Shot policies (rally simulator)",
@@ -44,11 +111,29 @@
       "primary": "sim_nll",
       "lower_is_better": true,
       "gates": [
-        {"metric": "max_stat_gap_pts", "op": "<=", "value": 2.0, "note": "rally length / shot mix / error rate"},
-        {"metric": "real_vs_sim_auc", "op": "<=", "value": 0.60},
-        {"metric": "plan_gain_pts", "op": ">=", "value": 3.0}
+        {
+          "metric": "max_stat_gap_pts",
+          "op": "<=",
+          "value": 2.0,
+          "note": "rally length / shot mix / error rate"
+        },
+        {
+          "metric": "real_vs_sim_auc",
+          "op": "<=",
+          "value": 0.6
+        },
+        {
+          "metric": "plan_gain_pts",
+          "op": ">=",
+          "value": 3.0
+        }
       ],
-      "mel_check": {"what": "spot the fake rally", "n": 30, "pass_at_most": 0.60}
+      "mel_check": {
+        "what": "spot the fake rally",
+        "n": 30,
+        "pass_at_most": 0.6
+      },
+      "_doc": "sim_nll = per stroke -log P(type) - log P(outcome | type), teacher-forced on held-out real rallies (serves included). Stat gaps and real-vs-sim AUC from simulated rallies started at the same real serve states. Gates proposed Dec 17/20; mel has not signed them off (coordinator: treat as working gates)."
     },
     "g4": {
       "name": "Playstyles",
@@ -56,11 +141,25 @@
       "primary": "reid_top5",
       "lower_is_better": false,
       "gates": [
-        {"metric": "split_half_r", "op": ">=", "value": 0.6},
-        {"metric": "reid_top5", "op": ">=", "value": 0.60},
-        {"metric": "ari", "op": ">=", "value": 0.6}
+        {
+          "metric": "split_half_r",
+          "op": ">=",
+          "value": 0.6
+        },
+        {
+          "metric": "reid_top5",
+          "op": ">=",
+          "value": 0.6
+        },
+        {
+          "metric": "ari",
+          "op": ">=",
+          "value": 0.6
+        }
       ],
-      "mel_check": {"what": "profiles ring true"}
+      "mel_check": {
+        "what": "profiles ring true"
+      }
     },
     "g5": {
       "name": "Tailored to a player",
@@ -68,10 +167,20 @@
       "primary": "mean_nll_gain",
       "lower_is_better": false,
       "gates": [
-        {"metric": "frac_players_gain", "op": ">=", "value": 0.80},
-        {"metric": "worst_player_loss", "op": "<=", "value": 0.01}
+        {
+          "metric": "frac_players_gain",
+          "op": ">=",
+          "value": 0.8
+        },
+        {
+          "metric": "worst_player_loss",
+          "op": "<=",
+          "value": 0.01
+        }
       ],
-      "report": ["gain_vs_matches (1, 2, 4, 8)"]
+      "report": [
+        "gain_vs_matches (1, 2, 4, 8)"
+      ]
     },
     "g6": {
       "name": "Computer vision (video -> stroke records)",

@@ -106,9 +106,9 @@ def causal_mask(T, device):
 
 
 class Backbone(nn.Module):
-    def __init__(self, d=96, layers=3, heads=4, drop=0.1, kind="transformer", max_len=128, window=None):
+    def __init__(self, d=96, layers=3, heads=4, drop=0.1, kind="transformer", max_len=128, window=None, loops=1):
         super().__init__()
-        self.kind, self.window = kind, window
+        self.kind, self.window, self.loops = kind, window, loops  # loops > 1: same layers re-applied (looped transformer)
         if kind == "transformer":
             L = nn.TransformerEncoderLayer(d, heads, 4 * d, drop, batch_first=True, norm_first=True,
                                            activation="gelu")
@@ -126,7 +126,9 @@ class Backbone(nn.Module):
             if self.window is not None:  # history window: only the last `window` tokens visible
                 i = torch.arange(T, device=x.device)
                 m = m | (i[:, None] - i[None, :] >= self.window)
-            h = self.enc(x, mask=m)  # pads sit after every real token, so causal masking covers them
+            h = x
+            for _ in range(self.loops):
+                h = self.enc(h, mask=m)  # pads sit after every real token, so causal masking covers them
         else:
             h, _ = self.enc(x)
         return self.out_norm(h)
@@ -182,13 +184,15 @@ class NextShotNet(nn.Module):
     """Architectures A and C (modules toggled by flags)."""
 
     def __init__(self, d=96, layers=3, kind="transformer", n_players=0, memory=False, drop=0.1,
-                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0):
+                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0, n_ctx=9, extra_skip=False, loops=1):
         super().__init__()
-        self.w_land, self.ls = w_land, ls
+        self.w_land, self.ls, self.n_ctx = w_land, ls, n_ctx
+        # extra_skip: engineered inputs (ctx beyond the first 9) also go straight to the output state
+        self.skip = nn.Sequential(nn.Linear(n_ctx - 9, d), nn.GELU(), nn.Linear(d, d)) if extra_skip and n_ctx > 9 else None
         self.stroke = StrokeEmbed(d, p_mask)
-        self.contact = ContactEmbed(d)
+        self.contact = ContactEmbed(d, n_ctx)
         self.start = nn.Parameter(torch.zeros(d))
-        self.backbone = Backbone(d, layers, kind=kind, drop=drop, window=window)
+        self.backbone = Backbone(d, layers, kind=kind, drop=drop, window=window, loops=loops)
         self.use_contact, self.use_pressure = contact, pressure
         self.n_players, self.p_unk = n_players, p_unk
         if n_players:
@@ -208,7 +212,7 @@ class NextShotNet(nn.Module):
     def forward(self, b):
         se_prev = self.stroke(b["prev_cat"], b["prev_num"], b["prev_known"])
         x = torch.where(b["has_prev"].bool().unsqueeze(-1), se_prev, self.start.expand_as(se_prev))
-        ctx = b["ctx"] if self.use_pressure else b["ctx"] * torch.tensor([1.] * 5 + [0.] * 4)
+        ctx = b["ctx"] if self.use_pressure else b["ctx"] * torch.tensor([1.] * 5 + [0.] * 4 + [1.] * (self.n_ctx - 9))
         con_num, con_known, con_cat = b["con_num"], b["con_known"], b["con_cat"]
         if not self.use_contact:
             con_num, con_known, con_cat = con_num * 0, con_known * 0, con_cat * 0
@@ -220,6 +224,8 @@ class NextShotNet(nn.Module):
         if self.memory is not None:
             se_self = self.stroke(b["self_cat"], b["self_num"], b["self_known"])
             h = self.memory(h, se_self, b)
+        if self.skip is not None:
+            h = h + self.skip(b["ctx"][..., 9:])
         return h
 
     def loss(self, b):
