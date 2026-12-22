@@ -26,7 +26,7 @@ Goals 1, 2, 4, 5 and 6 have working models, reported below. For goal 3, the rall
   <img src="docs/figures/system-light.svg" alt="Diagram of the RallyChain system, from match video through perception to stroke records, a 3D rally and the game models">
 </picture>
 
-**Figure 1. System overview.** Perception fits the court, tracks the shuttle and the players' poses, and detects hits. Stroke records from video, $\hat{x}$, are scored against ShuttleSet labels, $x$. The game models currently read $x$; dashed inputs are not yet used in the reported models. Blue: ShuttleSet labels. Orange: derived from video. Gray text: not yet built.
+**Figure 1. System overview.** Perception fits the court, tracks the shuttle and the players' poses, and detects hits. Stroke records from video, $\hat{x}$, are scored against ShuttleSet labels, $x$. The game models currently read $x$; dashed inputs are not yet used in the reported models. Bold: ShuttleSet labels. Blue: derived from video. Gray text: not yet built.
 
 ## 2. Data
 
@@ -141,7 +141,7 @@ Hits and hitters are recovered reliably; shot type accounts for most of the loss
   <img src="docs/figures/next_shot-light.svg" alt="Next-shot prediction for one stroke: shot and direction probabilities, the resulting call probabilities, log loss, direction lanes and shot classes">
 </picture>
 
-**Figure 3. Next-shot prediction.** **a**, A held-out stroke: Ratchanok Intanon smashes and Wang Zhi Yi replies (Malaysia Open 2022 semifinal, set 2, rally 16, stroke 8). **b** to **d**, Predicted shot, direction and call; blue marks what was played. **e**, Log loss for this stroke and the means over 56,652 strokes. **f**, Direction from contact and landing lanes (schematic); services go to the T (T), middle (M) or wide (W). **g**, The 15 shots and the ShuttleSet types they contain. Services open the rally, so they are never a prediction target.
+**Figure 3. Next-shot prediction.** **a**, A held-out stroke: Ratchanok Intanon smashes and Wang Zhi Yi replies (Malaysia Open 2022 semifinal, set 2, rally 16, stroke 8). **b** to **d**, Predicted shot, direction and call; bold marks what was played. **e**, Log loss for this stroke and the means over 56,652 strokes. **f**, Direction from contact and landing lanes (schematic); services go to the T (T), middle (M) or wide (W). **g**, The 15 shots and the ShuttleSet types they contain. Services open the rally, so they are never a prediction target.
 
 **Table 4. Next call.** Each model row changes the row above it. Log loss is the sum of its shot and direction parts, up to rounding.
 
