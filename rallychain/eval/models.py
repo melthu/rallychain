@@ -494,7 +494,7 @@ def _cat_fe(params=None):
         for c in cats:
             X[c] = X[c].astype(object).where(X[c].notna(), "NA").astype(str)
         prm = dict(loss_function="MultiClass", iterations=4000, learning_rate=0.06, depth=6, l2_leaf_reg=5,
-                   random_seed=seed, thread_count=threads, od_type="Iter", od_wait=100, verbose=False,
+                   random_seed=seed, thread_count=threads, od_type="Iter", od_wait=100, verbose=False, allow_writing_files=False,
                    **(params or {}))
         m = CatBoostClassifier(**prm)
         m.fit(Pool(X[fit], y[fit], cat_features=cats), eval_set=Pool(X[es], y[es], cat_features=cats), use_best_model=True)
