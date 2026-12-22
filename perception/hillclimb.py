@@ -20,6 +20,6 @@ def run_all(model, over, seeds=(0, 1, 2), splits=('A', 'B')):
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(); ap.add_argument('model'); ap.add_argument('over', nargs='?', default='{}')
     ap.add_argument('--decide'); ap.add_argument('--baseline', action='store_true'); a = ap.parse_args()
-    run_all(a.model, json.loads(a.over))
+    run_all(a.model, json.loads(a.over), seeds=tuple(int(s) for s in os.environ.get('HC_SEEDS', '0,1,2').split(',')), splits=tuple(os.environ.get('HC_SPLITS', 'A,B').split(',')))
     if a.baseline: ledger.append('baseline', goal='g6', model=a.model, note='perception v0 (LightGBM hit/type on TrackNetV3 + YOLO11 pose)')
     if a.decide: print(json.dumps(accept.decide('g6', a.model, a.decide), indent=1, default=float))

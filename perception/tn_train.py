@@ -23,9 +23,14 @@ class Seqs(Dataset):
         X = np.concatenate([np.moveaxis(im, -1, 0) for im in ims], 0).astype(np.float32) / 255
         x = x.copy()
         if self.flip and np.random.rand() < .5: X = X[:, :, ::-1].copy(); x = np.where(v > 0, W_ - 1 - x, 0)
-        yy, xx = np.mgrid[0:H_, 0:W_]
-        Y = np.stack([(((yy - y[i]) ** 2 + (xx - x[i]) ** 2) <= SIG ** 2).astype(np.float32) if v[i] else np.zeros((H_, W_), np.float32) for i in range(SEQ)])
-        return torch.from_numpy(X), torch.from_numpy(Y), torch.tensor(np.c_[x, y, v], dtype=torch.float32)
+        return torch.from_numpy(X), torch.tensor(np.c_[x, y, v], dtype=torch.float32)
+
+_GRID = {}
+def heat(lab, dev):
+    """Disk heatmaps (radius SIG) built on the device from (B, SEQ, 3) labels: cheaper than on the CPU workers."""
+    if dev not in _GRID: _GRID[dev] = torch.meshgrid(torch.arange(H_, device=dev), torch.arange(W_, device=dev), indexing='ij')
+    yy, xx = _GRID[dev]; lab = lab.to(dev); x, y, v = lab[..., 0, None, None], lab[..., 1, None, None], lab[..., 2, None, None]
+    return (((yy - y) ** 2 + (xx - x) ** 2 <= SIG ** 2) & (v > 0)).float()
 
 def wbce(p, y):
     p = p.clamp(1e-7, 1 - 1e-7); return -((1 - p) ** 2 * y * torch.log(p) + p ** 2 * (1 - y) * torch.log(1 - p)).mean()
@@ -33,7 +38,7 @@ def wbce(p, y):
 @torch.no_grad()
 def evaluate(model, dl, dev, tol=4.0):
     model.eval(); c = dict(tp=0, fp=0, fn=0, tn=0, err=[])
-    for X, Y, lab in dl:
+    for X, lab in dl:
         P = model(X.to(dev)).float().cpu().numpy()
         for b in range(len(P)):
             for i in range(SEQ):
@@ -56,24 +61,26 @@ def main():
     ap = argparse.ArgumentParser()
     for a in ['--data', '--tn', '--train', '--val', '--out']: ap.add_argument(a)
     ap.add_argument('--epochs', type=int, default=4); ap.add_argument('--lr', type=float, default=1e-4); ap.add_argument('--bs', type=int, default=8)
-    ap.add_argument('--ckpt', default=None); ap.add_argument('--limit', type=int, default=0); ap.add_argument('--device', default=None); a = ap.parse_args()
+    ap.add_argument('--ckpt', default=None); ap.add_argument('--limit', type=int, default=0); ap.add_argument('--device', default=None); ap.add_argument('--val_n', type=int, default=0); a = ap.parse_args()
     sys.path.insert(0, a.tn); from utils.general import get_model
     dev = 'cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() else 'cpu')
     dev = a.device or dev
     ck = torch.load(a.ckpt or f'{a.tn}/ckpts/TrackNet_best.pt', map_location='cpu', weights_only=False)
     model = get_model('TrackNet', 8, 'concat'); model.load_state_dict(ck['model']); model.to(dev)
+    net = torch.nn.DataParallel(model) if dev == 'cuda' and torch.cuda.device_count() > 1 else model
     tr = Seqs(a.data, a.train.split(','), flip=True); va = Seqs(a.data, a.val.split(','))
     if a.limit: tr.items, va.items = tr.items[:a.limit], va.items[:a.limit]
-    dl = DataLoader(tr, a.bs, shuffle=True, num_workers=4, drop_last=True); dv = DataLoader(va, a.bs, num_workers=4)
-    log = dict(train=a.train, val=a.val, n_train=len(tr), n_val=len(va), base=evaluate(model, dv, dev)); print('base', log['base'], flush=True)
+    if a.val_n and len(va.items) > a.val_n: va.items = [va.items[i] for i in np.linspace(0, len(va.items) - 1, a.val_n).astype(int)]
+    dl = DataLoader(tr, a.bs, shuffle=True, num_workers=os.cpu_count(), drop_last=True, persistent_workers=True); dv = DataLoader(va, a.bs, num_workers=os.cpu_count())
+    log = dict(train=a.train, val=a.val, n_train=len(tr), n_val=len(va), base=evaluate(net, dv, dev)); print('base', log['base'], flush=True)
     opt = torch.optim.Adam(model.parameters(), lr=a.lr); scaler = torch.amp.GradScaler(enabled=dev == 'cuda'); log['epochs'] = []
     for ep in range(a.epochs):
         model.train(); t = time.time(); ls = []
-        for X, Y, _ in dl:
+        for X, lab in dl:
             with torch.autocast(device_type='cuda', enabled=dev == 'cuda'):
-                loss = wbce(model(X.to(dev)).float(), Y.to(dev))
+                loss = wbce(net(X.to(dev, non_blocking=True)).float(), heat(lab, dev))
             opt.zero_grad(); scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); ls.append(loss.item())
-        ev = evaluate(model, dv, dev); log['epochs'].append(dict(ep=ep, loss=float(np.mean(ls)), sec=time.time() - t, val=ev)); print(log['epochs'][-1], flush=True)
+        ev = evaluate(net, dv, dev); log['epochs'].append(dict(ep=ep, loss=float(np.mean(ls)), sec=time.time() - t, val=ev)); print(log['epochs'][-1], flush=True)
         ck2 = dict(ck); ck2['model'] = model.state_dict(); ck2['param_dict'] = dict(ck['param_dict'], finetune=dict(train=a.train, ep=ep, lr=a.lr))
         torch.save(ck2, a.out)
     json.dump(log, open(a.out + '.json', 'w'), indent=1, default=float)
