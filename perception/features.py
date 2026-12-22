@@ -36,7 +36,7 @@ def pose(video, H, out, model='yolo11s-pose.pt', imgsz=960, bs=16):
             if not ok: break
             fr.append(f)
         if not fr: break
-        for j, r in enumerate(m.predict(fr, imgsz=imgsz, conf=0.15, classes=[0], verbose=False, device='mps')):
+        for j, r in enumerate(m.predict(fr, imgsz=imgsz, conf=0.15, classes=[0], verbose=False, device=os.environ.get('RC_DEVICE', 'mps'), half=os.environ.get('RC_HALF') == '1')):
             if r.keypoints is None or not len(r.boxes): continue
             kp = r.keypoints.data.cpu().numpy(); bx = r.boxes.xyxy.cpu().numpy(); cf = r.boxes.conf.cpu().numpy()
             best = {}

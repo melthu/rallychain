@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(ends_rule=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(f3d=False, land3d=False, ends_rule=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -74,11 +74,16 @@ def stroke_feats(F, S):
     S['next_rcv_feetx'], S['next_rcv_feety'] = land_x, land_y
     for c in ['dt_next', 'hit_feetx', 'hit_feety', 'rcv_feetx', 'rcv_feety', 'hit_wup', 'next_rcv_feetx', 'next_rcv_feety', 'speed+2']:
         S[f'prev_{c}'] = S.groupby('seg')[c].shift(1)
+    if CFG.get('f3d') or CFG.get('land3d'):   # 3D flight features (physics fit hit -> next hit), plus the previous flight's
+        import flight3d
+        X = flight3d.feats(F.match.iat[0], F, S)
+        for c in X.columns: S[c] = X[c].values
+        for c in ['f3_speed', 'f3_elev', 'f3_land_dnet', 'f3_z0', 'f3_apex']: S[f'prev_{c}'] = S.groupby('seg')[c].shift(1)
     return S
 
 TYPE_COLS = None
 def type_cols(S):
-    return [c for c in S.columns if c not in ('i', 'seg', 'src_frame', 'set', 'rally', 'side', 'match', 'type', 'hitter', 'gold_j', 'p',
+    return [c for c in S.columns if (CFG.get('f3d') or 'f3_' not in c) and c not in ('i', 'seg', 'src_frame', 'set', 'rally', 'side', 'match', 'type', 'hitter', 'gold_j', 'p',
                                                'landing_cx', 'landing_cy', 'frame')]
 
 def match_gold(S, g, ratio, tol=3):
@@ -180,6 +185,12 @@ def run(split='A', seed=0, name='v0', matches=None):
             if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
             S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
             H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
+            if CFG.get('land3d'):   # landing = 3D shuttle position at the receiver's hit (fit end), or floor point for the last stroke
+                import camera
+                sg = np.where(S.side == 'near', -1, 1); last = S.is_last.values == 1
+                lx = np.where(last, S.f3_land_x, S.f3_end_x); ly = 6.7 + sg * np.where(last, S.f3_land_dnet, S.f3_end_dnet)
+                ok = np.isfinite(lx) & np.isfinite(ly)
+                S.loc[ok, 'landing_cx'] = lx[ok] * camera.U + 25; S.loc[ok, 'landing_cy'] = ly[ok] * camera.U + 150
             orient = identities(m, F, S); a, b = start_near(m)
             if CFG.get('ends_rule'):
                 near_name = {sg: (a if fl == 0 else b) for sg, fl in ends_rule(F, orient).items()}

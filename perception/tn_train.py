@@ -1,0 +1,81 @@
+"""Fine-tune TrackNetV3 (bg_mode concat, seq_len 8) on exported samples (tn_export.py). Runs on Kaggle GPU or locally.
+python tn_train.py --data <dir with <match>/...> --tn <TrackNetV3 dir> --train m1,m2 --val m3 --out ckpt.pt [--epochs 4 --lr 1e-4]
+Validation reports detection metrics of the base and fine-tuned model on the val matches' labels (Claude's pseudo-labels:
+unverified; the real test is downstream stroke F1 / landing on held-out matches)."""
+import os, sys, json, time, argparse, numpy as np, cv2, torch
+from torch.utils.data import Dataset, DataLoader
+H_, W_, SEQ, SIG = 288, 512, 8, 2.5
+
+class Seqs(Dataset):
+    def __init__(self, root, matches, flip=False):
+        self.items, self.flip = [], flip
+        import pandas as pd
+        for m in matches:
+            d = f'{root}/{m}'; meta = json.load(open(f'{d}/meta.json')); L = pd.read_csv(f'{d}/labels.csv').set_index('frame')
+            med = cv2.cvtColor(cv2.imread(f'{d}/median.png'), cv2.COLOR_BGR2RGB)
+            for s in meta['starts']:
+                fr = list(range(s, s + SEQ)); lab = L.loc[fr]
+                self.items.append((d, med, fr, lab.x.fillna(0).values, lab.y.fillna(0).values, lab.vis.values))
+    def __len__(self): return len(self.items)
+    def __getitem__(self, k):
+        d, med, fr, x, y, v = self.items[k]
+        ims = [med] + [cv2.cvtColor(cv2.imread(f'{d}/f/{f}.jpg'), cv2.COLOR_BGR2RGB) for f in fr]
+        X = np.concatenate([np.moveaxis(im, -1, 0) for im in ims], 0).astype(np.float32) / 255
+        x = x.copy()
+        if self.flip and np.random.rand() < .5: X = X[:, :, ::-1].copy(); x = np.where(v > 0, W_ - 1 - x, 0)
+        yy, xx = np.mgrid[0:H_, 0:W_]
+        Y = np.stack([(((yy - y[i]) ** 2 + (xx - x[i]) ** 2) <= SIG ** 2).astype(np.float32) if v[i] else np.zeros((H_, W_), np.float32) for i in range(SEQ)])
+        return torch.from_numpy(X), torch.from_numpy(Y), torch.tensor(np.c_[x, y, v], dtype=torch.float32)
+
+def wbce(p, y):
+    p = p.clamp(1e-7, 1 - 1e-7); return -((1 - p) ** 2 * y * torch.log(p) + p ** 2 * (1 - y) * torch.log(1 - p)).mean()
+
+@torch.no_grad()
+def evaluate(model, dl, dev, tol=4.0):
+    model.eval(); c = dict(tp=0, fp=0, fn=0, tn=0, err=[])
+    for X, Y, lab in dl:
+        P = model(X.to(dev)).float().cpu().numpy()
+        for b in range(len(P)):
+            for i in range(SEQ):
+                h = P[b, i]; x, y, v = lab[b, i].numpy(); det = h.max() > .5
+                if det:
+                    _, th = cv2.threshold((h > .5).astype(np.uint8), 0, 1, cv2.THRESH_BINARY)
+                    cs, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE); bx = max((cv2.boundingRect(q) for q in cs), key=lambda r: r[2] * r[3])
+                    px, py = bx[0] + bx[2] / 2, bx[1] + bx[3] / 2
+                if v and det:
+                    e = np.hypot(px - x, py - y); c['err'].append(e); c['tp' if e <= tol else 'fp'] += 1
+                elif v and not det: c['fn'] += 1
+                elif not v and det: c['fp'] += 1
+                else: c['tn'] += 1
+    e = np.array(c.pop('err')); n = sum(c.values()); tp, fp, fn = c['tp'], c['fp'], c['fn']
+    pr = tp / max(tp + fp, 1); rc = tp / max(tp + fn, 1)
+    return dict(acc=(tp + c['tn']) / max(n, 1), precision=pr, recall=rc, f1=2 * pr * rc / max(pr + rc, 1e-9),
+                med_err_px512=float(np.median(e)) if len(e) else None, n=n, **c)
+
+def main():
+    ap = argparse.ArgumentParser()
+    for a in ['--data', '--tn', '--train', '--val', '--out']: ap.add_argument(a)
+    ap.add_argument('--epochs', type=int, default=4); ap.add_argument('--lr', type=float, default=1e-4); ap.add_argument('--bs', type=int, default=8)
+    ap.add_argument('--ckpt', default=None); ap.add_argument('--limit', type=int, default=0); ap.add_argument('--device', default=None); a = ap.parse_args()
+    sys.path.insert(0, a.tn); from utils.general import get_model
+    dev = 'cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() else 'cpu')
+    dev = a.device or dev
+    ck = torch.load(a.ckpt or f'{a.tn}/ckpts/TrackNet_best.pt', map_location='cpu', weights_only=False)
+    model = get_model('TrackNet', 8, 'concat'); model.load_state_dict(ck['model']); model.to(dev)
+    tr = Seqs(a.data, a.train.split(','), flip=True); va = Seqs(a.data, a.val.split(','))
+    if a.limit: tr.items, va.items = tr.items[:a.limit], va.items[:a.limit]
+    dl = DataLoader(tr, a.bs, shuffle=True, num_workers=4, drop_last=True); dv = DataLoader(va, a.bs, num_workers=4)
+    log = dict(train=a.train, val=a.val, n_train=len(tr), n_val=len(va), base=evaluate(model, dv, dev)); print('base', log['base'], flush=True)
+    opt = torch.optim.Adam(model.parameters(), lr=a.lr); scaler = torch.amp.GradScaler(enabled=dev == 'cuda'); log['epochs'] = []
+    for ep in range(a.epochs):
+        model.train(); t = time.time(); ls = []
+        for X, Y, _ in dl:
+            with torch.autocast(device_type='cuda', enabled=dev == 'cuda'):
+                loss = wbce(model(X.to(dev)).float(), Y.to(dev))
+            opt.zero_grad(); scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); ls.append(loss.item())
+        ev = evaluate(model, dv, dev); log['epochs'].append(dict(ep=ep, loss=float(np.mean(ls)), sec=time.time() - t, val=ev)); print(log['epochs'][-1], flush=True)
+        ck2 = dict(ck); ck2['model'] = model.state_dict(); ck2['param_dict'] = dict(ck['param_dict'], finetune=dict(train=a.train, ep=ep, lr=a.lr))
+        torch.save(ck2, a.out)
+    json.dump(log, open(a.out + '.json', 'w'), indent=1, default=float)
+
+if __name__ == '__main__': main()
