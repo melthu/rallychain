@@ -26,7 +26,7 @@ def plane_point(cam, uv, feet_xy):
     C = cam['C']; d = camera.ray(cam, uv); n = np.array([feet_xy[0] - C[0], feet_xy[1] - C[1], 0.0]); n /= np.linalg.norm(n)
     s = n @ (np.array([feet_xy[0], feet_xy[1], 0]) - C) / (n @ d); return C + s * d
 
-def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0):
+def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0, fix_start=False):
     """uv: (n,2) tracked pixels from the hit frame to the next hit; vis: (n,) bool. p_hit: 3D prior for the start;
     p_end: 3D prior for the end point (next hit point) or None. Returns dict(P (n,3), rms_px, p0, v0)."""
     n = len(uv); T = (n - 1) * dt
@@ -37,6 +37,8 @@ def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0):
         if p_end is not None: r.append(w_end * (P[-1] - p_end))
         return np.concatenate(r)
     lo = np.r_[p_hit[:2] - 1.0, 0.05, -110, -110, -110]; hi = np.r_[p_hit[:2] + 1.0, 3.8, 110, 110, 110]
+    if fix_start:   # shared contact with the previous flight: the start point is given, only the launch velocity is free
+        lo[:3] = p_hit - 0.03; hi[:3] = p_hit + 0.03
     if DIR:   # a stroke sends the shuttle toward the opponent's side: the court-length velocity must point at the net
         to = np.sign(6.7 - p_hit[1])
         if to < 0: hi[4] = 1.0
@@ -59,3 +61,23 @@ def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0):
     e = np.linalg.norm(q - uv, axis=1)[vis]
     return dict(P=P, rms_px=float(np.sqrt(np.mean(e ** 2))) if len(e) else float('nan'), med_px=float(np.median(e)) if len(e) else float('nan'),
                 p0=sol.x[:3], v0=sol.x[3:], speed0=float(np.linalg.norm(sol.x[3:])))
+
+def fit_joint(cam, segs, dt, w_prior=3.0, w_join=40.0):
+    """Whole-rally refit: flight k starts at contact c_k with velocity v_k; the end of flight k must meet c_{k+1}
+    (the next hitter's contact). segs: list of dict(uv, vis, p_hit, p0, v0) from the per-flight fits, in order, each
+    flight's uv running from its hit to the next hit (inclusive). The last flight has no join. Contacts keep a weak
+    prior to the hitter-plane point. Returns list of P arrays."""
+    K = len(segs); n = [len(s['uv']) for s in segs]
+    x0 = np.concatenate([np.r_[s['p0'], s['v0']] for s in segs])
+    def unpack(x): return x.reshape(K, 6)
+    def res(x):
+        X = unpack(x); r = []
+        for k, s in enumerate(segs):
+            P = simulate(X[k, :3], X[k, 3:], n[k], dt); q = camera.project(cam, P)
+            r.append(((q - s['uv'])[s['vis']]).ravel()); r.append(w_prior * (X[k, :3] - s['p_hit']))
+            if k + 1 < K and s.get('joins', True): r.append(w_join * (P[-1] - X[k + 1, :3]))
+        return np.concatenate(r)
+    lo = np.concatenate([np.r_[s['p_hit'][:2] - 1.5, 0.05, -110, -110, -110] for s in segs])
+    hi = np.concatenate([np.r_[s['p_hit'][:2] + 1.5, 3.8, 110, 110, 110] for s in segs])
+    sol = least_squares(res, np.clip(x0, lo + 1e-6, hi - 1e-6), loss='soft_l1', f_scale=8.0, max_nfev=150, bounds=(lo, hi))
+    X = unpack(sol.x); return [simulate(X[k, :3], X[k, 3:], n[k], dt) for k in range(K)]
