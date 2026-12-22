@@ -28,13 +28,13 @@ from .data import N_TYPES, SHOT_TYPES
 # smash, half smash or net kill 70-85% of the time; drive (3.5 m from the net) and driven flight
 # (2.3 m) are mid-court, back-court drive is 5.8 m back.
 GROUPS = ["clear", "drop", "smash", "half smash", "back-court drive", "net", "net kill", "push", "lift",
-          "drive", "short return", "long return", "defensive return drive", "short serve", "long serve"]
+          "drive", "short return", "long return", "defensive return drive", "short service", "long service"]
 TYPE2GROUP_NAME = {
     "clear": "clear", "drop": "drop", "passive drop": "drop", "smash": "smash", "half smash": "half smash",
     "back-court drive": "back-court drive", "net": "net", "cross net": "net", "net kill": "net kill",
     "push": "push", "lift": "lift", "drive": "drive", "driven flight": "drive",
     "short return": "short return", "long return": "long return", "defensive return drive": "defensive return drive",
-    "short service": "short serve", "long service": "long serve",
+    "short service": "short service", "long service": "long service",
 }
 G = len(GROUPS)
 TYPE2GROUP = np.array([GROUPS.index(TYPE2GROUP_NAME[t]) for t in SHOT_TYPES])
@@ -50,7 +50,7 @@ DIR_CENTRE = ["left", "middle", "right"]
 # distance of the landing from the centre line, in thirds of the singles half-width. Serves are never
 # a next-shot target (stroke 1), so this only names calls and labels the serve itself.
 DIR_SERVE = ["to the T", "middle", "wide"]
-SERVE_GROUPS = ("short serve", "long serve")
+SERVE_GROUPS = ("short service", "long service")
 
 
 def lane(u):
