@@ -72,11 +72,10 @@ def build(match, S, rallies=None, pose_stride=1):
                                z0=float(ft['p0'][2]), last=i1 is None, land_x=float(P[-1, 0]), land_y=float(P[-1, 1])))
         if JOINT and len(segs) > 1:
             for a_, b_ in zip(segs[:-1], segs[1:]): a_['joins'] = a_['end'] == b_['i0']
-            for fl, Pj in zip(flights, physics.fit_joint(cam, segs, dt)):
-                if fl is flights[-1] and segs[-1]['last']:
-                    below = np.where(Pj[:, 2] <= 0)[0]
-                    if len(below): Pj = Pj[:below[0] + 1]; Pj[-1, 2] = 0
-                fl['P'] = Pj.round(3).tolist(); fl['n'] = len(Pj)
+            js = segs
+            if segs[-1]['last']:   # the rally's last shot keeps its own fit (landing pin); the others join onto its start
+                js = segs[:-1]; js[-1] = dict(js[-1], joins=False, end_target=np.array(flights[-1]['P'][0]) if js[-1]['joins'] else None)
+            for fl, Pj in zip(flights, physics.fit_joint(cam, js, dt)): fl['P'] = Pj.round(3).tolist(); fl['n'] = len(Pj)
         frames = []
         for i in seg_idx[::pose_stride]:
             pl = []

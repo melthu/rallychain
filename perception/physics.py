@@ -76,6 +76,7 @@ def fit_joint(cam, segs, dt, w_prior=3.0, w_join=40.0):
             P = simulate(X[k, :3], X[k, 3:], n[k], dt); q = camera.project(cam, P)
             r.append(((q - s['uv'])[s['vis']]).ravel()); r.append(w_prior * (X[k, :3] - s['p_hit']))
             if k + 1 < K and s.get('joins', True): r.append(w_join * (P[-1] - X[k + 1, :3]))
+            if s.get('end_target') is not None: r.append(w_join * (P[-1] - s['end_target']))   # joins a flight kept fixed
         return np.concatenate(r)
     lo = np.concatenate([np.r_[s['p_hit'][:2] - 1.5, 0.05, -110, -110, -110] for s in segs])
     hi = np.concatenate([np.r_[s['p_hit'][:2] + 1.5, 3.8, 110, 110, 110] for s in segs])
