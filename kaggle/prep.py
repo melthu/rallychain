@@ -7,8 +7,8 @@ t0 = time.time()
 CFG = {}
 for p in glob.glob('/kaggle/input/**/prep_cfg.json', recursive=True): CFG = json.load(open(p))
 subprocess.run('pip install -q ultralytics lap parse 2>&1 | tail -1', shell=True)
-W = '/kaggle/working'; ROOT = f'{W}/rallychain'
-tarfile.open(glob.glob('/kaggle/input/**/rallychain_code.tgz', recursive=True)[0]).extractall(W)
+W = '/kaggle/working'; ROOT = '/tmp/rallychain'
+tarfile.open(glob.glob('/kaggle/input/**/rallychain_code.tgz', recursive=True)[0]).extractall('/tmp')
 WORK = f'{ROOT}/data/work'; os.makedirs(WORK, exist_ok=True)
 for t in glob.glob('/kaggle/input/**/rc-clips-*/**/*.tar', recursive=True) + glob.glob('/kaggle/input/rc-clips-*/*.tar'):
     tarfile.open(t).extractall(WORK)

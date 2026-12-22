@@ -2,7 +2,7 @@
 # Every 10 min: rally clips that are cut (clip.done, or kept from the Dec batch) and not yet on Kaggle -> one new private
 # dataset melvinthu/rc-clips-<stamp> (one tar per match: rallies.mp4, framemap.csv, H.npy, fps.txt, offset/align info).
 # After Kaggle reports it ready, mark clip.uploaded (with the dataset id) and delete the local clip (mel: Mac only downloads/uploads).
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.."; export COPYFILE_DISABLE=1
 export KAGGLE_API_TOKEN=$(cat ~/.kaggle/access_token)
 while true; do
   st=$(date +%m%d%H%M); D=data/upload/rc-clips-$st; ms=()
