@@ -53,12 +53,17 @@ def pose(video, H, out, model='yolo11s-pose.pt', imgsz=960, bs=16):
         i += len(fr)
     np.savez_compressed(out, kp=KP[:i], feet=FT[:i], box=BX[:i], torso=TO[:i])
 
-def run(match, keep_video=False):
+def run(match, keep_video=False, clip_only=False):
     assert match not in TEST, 'locked test match'
     from rallychain.data import load_strokes
     W_ = f'{ROOT}/data/work/{match}'; os.makedirs(W_, exist_ok=True); vid = f'{ROOT}/data/videos/{match}.mp4'
-    if os.path.exists(f'{W_}/features.done'): return
+    if os.path.exists(f'{W_}/features.done') and not clip_only: return
+    if clip_only and os.path.exists(f'{W_}/clip.done'): return
     clip = f'{W_}/rallies.mp4'
+    if os.path.exists(f'{W_}/framemap.csv') and not os.path.exists(clip):   # re-download of an earlier match: same windows
+        fm = pd.read_csv(f'{W_}/framemap.csv'); Wn = fm.groupby(['set', 'rally']).src_frame.agg(f0='min', f1='max').reset_index().sort_values('f0')
+        windows.cut(vid, Wn, clip, f'{W_}/framemap.check.csv')
+        assert len(pd.read_csv(f'{W_}/framemap.check.csv')) == len(fm), 'recut differs from the original frame map'
     if not os.path.exists(f'{W_}/framemap.csv'):
         fps = eval(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v', '-show_entries', 'stream=r_frame_rate', '-of', 'csv=p=0', vid]).decode())
         d = load_strokes(); g = d[d.match == match]
@@ -79,6 +84,10 @@ def run(match, keep_video=False):
         bg = court2.background(clip); cv2.imwrite(f'{W_}/bg.jpg', bg); H, sc = court2.detect(bg); np.save(f'{W_}/H.npy', H); cv2.imwrite(f'{W_}/court.jpg', court.draw(bg, H))
         open(f'{W_}/court_score.txt', 'w').write(f'{sc:.4f}')
         if sc < 0.40: raise SystemExit(f'court fit failed: score {sc:.2f}')
+    if clip_only:   # Dec 21 (mel): trackers run on Kaggle; the Mac only cuts the rally clip and fits the court
+        open(f'{W_}/clip.done', 'w').write('ok')
+        if not keep_video and os.path.exists(vid): os.remove(vid)
+        return
     if not os.path.exists(f'{W_}/rallies_ball.csv'):
         subprocess.run([f'{ROOT}/.venv/bin/python', 'predict.py', '--video_file', clip, '--tracknet_file', 'ckpts/TrackNet_best.pt',
                         '--inpaintnet_file', 'ckpts/InpaintNet_best.pt', '--save_dir', W_, '--large_video', '--eval_mode', 'nonoverlap',
@@ -93,5 +102,5 @@ def run(match, keep_video=False):
         if os.path.exists(vid): os.remove(vid)
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('match'); ap.add_argument('--keep-video', action='store_true'); a = ap.parse_args()
-    run(a.match, a.keep_video)
+    ap = argparse.ArgumentParser(); ap.add_argument('match'); ap.add_argument('--keep-video', action='store_true'); ap.add_argument('--clip-only', action='store_true'); a = ap.parse_args()
+    run(a.match, a.keep_video, a.clip_only)

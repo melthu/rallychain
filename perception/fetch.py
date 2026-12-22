@@ -7,7 +7,10 @@ ap = argparse.ArgumentParser(); ap.add_argument('--n', type=int, default=4); ap.
 man = pd.read_csv(f'{ROOT}/video/manifest/manifest.csv')
 test = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 man = man[(man.role == a.role) & man.url.notna() & (man.confidence != 'low') & ~man.match.isin(test)]
-done = {os.path.basename(p) for p in glob.glob(f'{ROOT}/data/work/*') if os.path.exists(f'{p}/features.done')}
+# a match is done once its rally clip is cut (clip.done) or, for the pre-Dec-21 batch, its clip was kept after features
+done = {os.path.basename(p) for p in glob.glob(f'{ROOT}/data/work/*') if os.path.exists(f'{p}/clip.done') or os.path.exists(f'{p}/rallies.mp4')}
+# never-processed matches first (round 1 needs them), then re-downloads of the earlier batch
+man = man.assign(_old=[os.path.exists(f'{ROOT}/data/work/{m}/features.done') for m in man.match]).sort_values('_old', kind='stable')
 got = 0
 for r in man.itertuples():
     out = f'{ROOT}/data/videos/{r.match}.mp4'
