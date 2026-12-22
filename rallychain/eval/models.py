@@ -462,3 +462,105 @@ Model("nn_C_memory_xs_dir", "g1", _nn("C_memory_xs_dir"), complexity=3.5,
       note="nn_C_memory_xs_land3 + call-direction head (3 logits per type) + from-lane / contact-point inputs")
 Model("nn_C_memory_xs_land3", "g1", _nn("C_memory_xs_land3"), complexity=3.4,
       note="nn_C_memory_xs with landing loss weight 3 (was 1), for the landing gate")
+
+
+# ---------- G1 shot models beyond LightGBM (Dec 22: mel, "whatever works best") ----------
+
+def _fe_table(d, n_lags=2):
+    from rallychain.lgbm_fe import build_fe
+    key = (id(d), len(d), _FE5, n_lags)
+    if key not in _FE_CACHE:
+        _FE_CACHE.clear()
+        _FE_CACHE[key] = build_fe(d, _FE5, "contact", n_lags)
+    return _FE_CACHE[key]
+
+
+def _split(d, test_fold):
+    tgt = d[d.is_target]
+    y, fold, matches = tgt.y.to_numpy(), tgt.fold.to_numpy(), tgt.match.to_numpy()
+    tr, te = fold != test_fold, fold == test_fold
+    es = np.isin(matches, list(_inner_es(matches[tr], test_fold))) & tr
+    return tgt, y, tr & ~es, es, te
+
+
+def _cat_fe(params=None):
+    """CatBoost on the lgbm_fe5_tuned feature table (ordered boosting, native categoricals)."""
+    def fn(d, test_fold, seed, threads):
+        from catboost import CatBoostClassifier, Pool
+        from rallychain.data import N_TYPES
+        tgt, y, fit, es, te = _split(d, test_fold)
+        X = _fe_table(d).loc[tgt.index].copy()
+        cats = [c for c in X.columns if str(X[c].dtype) == "category"]
+        for c in cats:
+            X[c] = X[c].astype(object).where(X[c].notna(), "NA").astype(str)
+        prm = dict(loss_function="MultiClass", iterations=4000, learning_rate=0.06, depth=6, l2_leaf_reg=5,
+                   random_seed=seed, thread_count=threads, od_type="Iter", od_wait=100, verbose=False,
+                   **(params or {}))
+        m = CatBoostClassifier(**prm)
+        m.fit(Pool(X[fit], y[fit], cat_features=cats), eval_set=Pool(X[es], y[es], cat_features=cats), use_best_model=True)
+        Pc = m.predict_proba(Pool(X[te], cat_features=cats))
+        P = np.zeros((len(Pc), N_TYPES)); P[:, np.asarray(m.classes_, int)] = Pc  # serves never are targets
+        return {"idx": tgt.index.to_numpy()[te], "y": y[te], "P": P}
+    return fn
+
+
+def _mlp_fe(hidden=512, layers=3, drop=0.3, lr=1e-3, wd=1e-4, n_ens=1):
+    """MLP on the same feature table: numeric standardised (NaN -> 0 + missing flag), categoricals one-hot."""
+    def fn(d, test_fold, seed, threads):
+        import torch
+        import torch.nn as nn
+        import torch.nn.functional as F
+        from rallychain.data import N_TYPES
+        torch.set_num_threads(threads)
+        tgt, y, fit, es, te = _split(d, test_fold)
+        X = _fe_table(d).loc[tgt.index]
+        cats = [c for c in X.columns if str(X[c].dtype) == "category"]
+        num = X.drop(columns=cats).to_numpy(float)
+        miss = np.isnan(num); keep = miss.any(0)
+        mu = np.nanmean(num[fit], 0); sd = np.nanstd(num[fit], 0) + 1e-6
+        Z = np.nan_to_num((num - mu) / sd).clip(-6, 6)
+        oh = pd.get_dummies(X[cats].astype(str)).to_numpy(float)
+        A = torch.tensor(np.concatenate([Z, miss[:, keep], oh], 1), dtype=torch.float32)
+        Y = torch.tensor(y)
+        Ps = [_mlp_train(A, Y, fit, es, te, seed if j == 0 else seed * 100 + j, hidden, layers, drop, lr, wd, N_TYPES) for j in range(n_ens)]
+        return {"idx": tgt.index.to_numpy()[te], "y": y[te], "P": np.mean(Ps, 0)}
+    return fn
+
+
+def _mlp_train(A, Y, fit, es, te, seed, hidden, layers, drop, lr, wd, n_out):
+    import torch
+    import torch.nn as nn
+    import torch.nn.functional as F
+    torch.manual_seed(seed); rng = np.random.default_rng(seed)
+    mods, w = [], A.shape[1]
+    for _ in range(layers):
+        mods += [nn.Linear(w, hidden), nn.GELU(), nn.Dropout(drop)]; w = hidden
+    net = nn.Sequential(*mods, nn.Linear(w, n_out))
+    opt = torch.optim.AdamW(net.parameters(), lr, weight_decay=wd)
+    fi, ei = np.where(fit)[0], np.where(es)[0]
+    best, best_state, bad = 1e9, None, 0
+    for ep in range(200):
+        net.train(); rng.shuffle(fi)
+        for s in range(0, len(fi), 256):
+            b = fi[s:s + 256]
+            loss = F.cross_entropy(net(A[b]), Y[b]); opt.zero_grad(); loss.backward(); opt.step()
+        net.eval()
+        with torch.no_grad():
+            v = F.cross_entropy(net(A[ei]), Y[ei]).item()
+        if v < best - 1e-4:
+            best, bad = v, 0; best_state = {k: t.clone() for k, t in net.state_dict().items()}
+        else:
+            bad += 1
+            if bad >= 8:
+                break
+    net.load_state_dict(best_state); net.eval()
+    with torch.no_grad():
+        return F.softmax(net(A[np.where(te)[0]]), -1).numpy()
+
+
+Model("cat_fe5", "g1", _cat_fe(), complexity=1.5, note="CatBoost on the lgbm_fe5_tuned features")
+Model("mlp_fe5", "g1", _mlp_fe(), complexity=1.6, note="3x512 MLP on the lgbm_fe5_tuned features (standardised, missing flags, one-hot)")
+Model("mlp_fe5_w1024", "g1", _mlp_fe(hidden=1024, drop=0.4, lr=5e-4), complexity=1.7, note="mlp_fe5, 3x1024, dropout 0.4, lr 5e-4")
+Model("mlp_fe5_l2", "g1", _mlp_fe(hidden=512, layers=2, drop=0.3, lr=5e-4, wd=1e-3), complexity=1.6, note="mlp_fe5, 2x512, lr 5e-4, wd 1e-3")
+Model("mlp_fe5_l2_e5", "g1", _mlp_fe(hidden=512, layers=2, drop=0.3, lr=5e-4, wd=1e-3, n_ens=5), complexity=1.8,
+      note="mlp_fe5_l2, average of 5 nets (seeds)")
