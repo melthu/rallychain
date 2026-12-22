@@ -527,7 +527,7 @@ def _mlp_fe(hidden=512, layers=3, drop=0.3, lr=1e-3, wd=1e-4, n_ens=1):
     return fn
 
 
-def _mlp_train(A, Y, fit, es, te, seed, hidden, layers, drop, lr, wd, n_out):
+def _mlp_train(A, Y, fit, es, te, seed, hidden, layers, drop, lr, wd, n_out, return_net=None):
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
@@ -554,6 +554,8 @@ def _mlp_train(A, Y, fit, es, te, seed, hidden, layers, drop, lr, wd, n_out):
             if bad >= 8:
                 break
     net.load_state_dict(best_state); net.eval()
+    if return_net is not None:
+        return_net(net)
     with torch.no_grad():
         return F.softmax(net(A[np.where(te)[0]]), -1).numpy()
 
