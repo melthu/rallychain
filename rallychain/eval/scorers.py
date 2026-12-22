@@ -230,7 +230,41 @@ def score_g6(pred, gold, tol=3):
     return out
 
 
-SCORERS = {"g1": score_g1, "g1b": score_g1b, "g2": score_g2, "g3": score_g3, "g4": score_g4, "g5": score_g5, "g6": score_g6}
+
+# ---------- G1 calls (shot group x direction, mel Dec 21) ----------
+
+def _g1call(Pc, yc, P_area=None, y_area=None):
+    from rallychain.calls import D
+    Pc = np.clip(Pc, 1e-12, 1); Pc = Pc / Pc.sum(1, keepdims=True)
+    n = len(yc); r_ = np.arange(n)
+    order = np.argsort(-Pc, 1)
+    Pg = Pc.reshape(n, -1, D).sum(2); yg = yc // D
+    nll = float(-np.log(Pc[r_, yc]).mean()); nll_shot = float(-np.log(Pg[r_, yg]).mean())
+    r = {"n": int(n), "nll": nll, "top1": float((order[:, 0] == yc).mean()),
+         "top3": float((order[:, :3] == yc[:, None]).any(1).mean()), "ece": multiclass_ece(Pc, yc),
+         "nll_shot": nll_shot, "nll_dir": nll - nll_shot,
+         "top1_shot": float((Pg.argmax(1) == yg).mean()),
+         # direction right given the shot group was right (top call's direction vs truth)
+         "top1_dir_given_shot": float(((order[:, 0] % D) == (yc % D))[Pg.argmax(1) == yg].mean())}
+    if P_area is not None:
+        ok = y_area >= 0
+        Pa = np.clip(P_area[ok], 1e-12, 1); Pa = Pa / Pa.sum(1, keepdims=True); ya = y_area[ok]
+        r["area_top1"] = float((Pa.argmax(1) == ya).mean())
+        r["area_nll"] = float(-np.log(Pa[np.arange(len(ya)), ya]).mean())
+    return r
+
+
+def score_g1call(Pc, yc, fold, P_area=None, y_area=None):
+    """Pc (N, groups*3) call probabilities, yc (N,) true call id (rallychain/calls.py). Rows with an
+    unknown landing (yc < 0) are dropped. P_area (N,9) / y_area optional: the 3x3 receiving area."""
+    ok = yc >= 0
+    kw = dict(Pc=Pc[ok], yc=yc[ok])
+    if P_area is not None:
+        kw.update(P_area=P_area[ok], y_area=y_area[ok])
+    return {"overall": _g1call(**kw), "per_fold": _per_fold(_g1call, fold[ok], **kw)}
+
+
+SCORERS = {"g1call": score_g1call, "g1": score_g1, "g1b": score_g1b, "g2": score_g2, "g3": score_g3, "g4": score_g4, "g5": score_g5, "g6": score_g6}
 
 
 # ---------- gates ----------
