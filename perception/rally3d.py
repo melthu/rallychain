@@ -6,6 +6,8 @@ import camera, physics, framefeat
 U = camera.U
 def c2m(cx, cy): return (np.asarray(cx) - 25) / U, (np.asarray(cy) - 150) / U
 
+CHAIN, W_END = False, 10.0
+LAST_CUT = False   # last flight: cut the track where the shuttle stops moving   # CHAIN: next flight starts at this flight's fitted end (shared contact point)
 def build(match, S, rallies=None, pose_stride=1):
     W = f'{framefeat.WORK}/{match}'; H = np.load(f'{W}/H.npy'); cam = camera.calibrate(H)
     F = framefeat.load(match); Pz = np.load(f'{W}/pose.npz'); kp, feet = Pz['kp'], Pz['feet']
@@ -28,8 +30,9 @@ def build(match, S, rallies=None, pose_stride=1):
                 if not len(j): return np.array([3.05, 3.0 if side == 'far' else 10.4])
                 k = seg_idx[j[np.argmin(np.abs(seg_idx[j] - i))]]; x, y = feet[k, sl]
             return np.array(c2m(x, y), float)
-        flights = []
+        flights = []; prev_end = None
         for k, i0 in enumerate(hits):
+            land_m = None
             i1 = hits[k + 1] if k + 1 < len(hits) else None
             end = i1 if i1 is not None else min(seg_idx[-1], i0 + int(3 * fps))
             if end - i0 < 3: continue
@@ -40,15 +43,24 @@ def build(match, S, rallies=None, pose_stride=1):
             if i1 is None:  # last flight: keep the track up to the first long gap
                 gap = np.where(~v)[0]; gap = gap[gap > 3]
                 if len(gap) > 2: cut = gap[2]; uv, v = uv[:cut], v[:cut]
+                if LAST_CUT:   # ...and stop where the shuttle comes to rest (landed / picked up): the track after that is not flight
+                    vi = np.where(v)[0]; stop = len(uv)
+                    for a_, b_ in zip(vi[3:], vi[:-3]):
+                        if a_ > 6 and np.linalg.norm(uv[a_] - uv[b_]) < 3 * (a_ - b_) / 3 + 2: stop = a_; break
+                    rest = stop < len(uv); stop = min(stop, int(1.6 * fps)); uv, v = uv[:stop], v[:stop]
+                    if rest and v[-1]:   # resting pixel is on the floor: its court point (z=0) pins the flight's depth
+                        q = H @ np.r_[uv[-1], 1.0]; land_m = np.r_[c2m(q[0] / q[2], q[1] / q[2]), 0.0]
             fh = feet_m(i0, sides[k]); p_hit = physics.plane_point(cam, (sx[i0], sy[i0]), fh) if np.isfinite(sx[i0]) else np.r_[fh, 1.5]
             p_hit[2] = np.clip(p_hit[2], 0.05, 3.5)
+            if CHAIN and prev_end is not None and prev_end[0] == i0: p_hit = prev_end[1].copy(); p_hit[2] = np.clip(p_hit[2], 0.06, 3.7)
             p_end = None
             if i1 is not None:
                 fr = feet_m(i1, sides[k + 1]); p_end = physics.plane_point(cam, (sx[i1], sy[i1]), fr) if np.isfinite(sx[i1]) else np.r_[fr, 1.5]
                 p_end[2] = np.clip(p_end[2], 0.05, 3.5)
+            if p_end is None and land_m is not None and np.all(np.abs(land_m[:2] - [3.05, 6.7]) < [5, 9]): p_end = land_m
             if v.sum() < 3: continue
-            ft = physics.fit(cam, uv, v, dt, p_hit, p_end)
-            P = ft['P']
+            ft = physics.fit(cam, uv, v, dt, p_hit, p_end, w_end=W_END)
+            P = ft['P']; prev_end = (end, P[-1].copy()) if i1 is not None else None
             if i1 is None:  # last flight: stop where it reaches the floor
                 below = np.where(P[:, 2] <= 0)[0]
                 if len(below): P = P[:below[0] + 1]; P[-1, 2] = 0

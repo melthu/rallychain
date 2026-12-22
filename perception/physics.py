@@ -6,6 +6,8 @@ import numpy as np
 from scipy.optimize import least_squares
 import camera
 G, VT = 9.81, 6.7
+MULTI = False
+DIR = False   # direction bound on the start velocity (see fit)   # multi-start fit (see fit)
 
 def simulate(p0, v0, n, dt):
     P = np.zeros((n, 3)); p, v = np.array(p0, float), np.array(v0, float)
@@ -35,8 +37,24 @@ def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0):
         if p_end is not None: r.append(w_end * (P[-1] - p_end))
         return np.concatenate(r)
     lo = np.r_[p_hit[:2] - 1.0, 0.05, -110, -110, -110]; hi = np.r_[p_hit[:2] + 1.0, 3.8, 110, 110, 110]
-    x0 = np.clip(np.r_[p_hit, np.clip(v_init, -100, 100)], lo + 1e-6, hi - 1e-6)
-    sol = least_squares(res, x0, loss='soft_l1', f_scale=8.0, max_nfev=300, bounds=(lo, hi))
+    if DIR:   # a stroke sends the shuttle toward the opponent's side: the court-length velocity must point at the net
+        to = np.sign(6.7 - p_hit[1])
+        if to < 0: hi[4] = 1.0
+        elif to > 0: lo[4] = -1.0
+    inits = [v_init]
+    if MULTI:   # the single upward guess falls into wrong-depth minima (e.g. a soft drop fitted as a floor-level shot):
+        to = np.sign(6.7 - p_hit[1]) or 1.0   # also try shots toward the other side at several speeds and elevations
+        for sp in (6, 12, 25, 45):
+            for el in (-0.35, 0.0, 0.35, 0.8):
+                for az in (-0.3, 0.0, 0.3):
+                    inits.append(sp * np.array([np.sin(az) * np.cos(el), to * np.cos(az) * np.cos(el), np.sin(el)]))
+    best = None
+    for vi in inits:
+        x0 = np.clip(np.r_[p_hit, np.clip(vi, -100, 100)], lo + 1e-6, hi - 1e-6)
+        sol = least_squares(res, x0, loss='soft_l1', f_scale=8.0, max_nfev=300 if vi is v_init else 60, bounds=(lo, hi))
+        if best is None or sol.cost < best.cost: best = sol
+    if best is not sol and MULTI: best = least_squares(res, best.x, loss='soft_l1', f_scale=8.0, max_nfev=300, bounds=(lo, hi))
+    sol = best
     P = simulate(sol.x[:3], sol.x[3:], n, dt); q = camera.project(cam, P)
     e = np.linalg.norm(q - uv, axis=1)[vis]
     return dict(P=P, rms_px=float(np.sqrt(np.mean(e ** 2))) if len(e) else float('nan'), med_px=float(np.median(e)) if len(e) else float('nan'),

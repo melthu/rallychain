@@ -10,8 +10,17 @@ subprocess.run('pip install -q parse lightgbm 2>&1 | tail -1', shell=True)
 W = '/kaggle/working'; ROOT = '/tmp/rallychain'
 tarfile.open(glob.glob('/kaggle/input/**/rallychain_code.tgz', recursive=True)[0]).extractall('/tmp')
 os.makedirs(f'{ROOT}/data/work', exist_ok=True)
-tarfile.open(glob.glob('/kaggle/input/**/work.tar', recursive=True)[0]).extractall(f'{ROOT}/data')
-tarfile.open(glob.glob('/kaggle/input/**/coachai.tar', recursive=True)[0]).extractall('/tmp')
+def unpack(name, dst):   # Kaggle may have unpacked the dataset's tar already
+    t = [p for p in glob.glob(f'/kaggle/input/**/{name}', recursive=True) if os.path.isfile(p)]
+    if t: tarfile.open(t[0]).extractall(dst); return True
+unpack('coachai.tar', '/tmp')
+if not os.path.exists('/tmp/coachai-projects'):
+    d = sorted(glob.glob('/kaggle/input/**/coachai-projects/', recursive=True), key=len)[0]; shutil.copytree(d, '/tmp/coachai-projects')
+unpack('work.tar', f'{ROOT}/data')
+if len(os.listdir(f'{ROOT}/data/work')) < 5:
+    for fm in [p for p in glob.glob('/kaggle/input/**/framemap.csv', recursive=True) if '/out/work/' not in p]:
+        d = os.path.dirname(fm); shutil.copytree(d, f'{ROOT}/data/work/{os.path.basename(d)}', dirs_exist_ok=True)
+print('work', len(os.listdir(f'{ROOT}/data/work')), flush=True)
 os.environ['RALLYCHAIN_DATA'] = '/tmp/coachai-projects'
 n0 = sum(1 for _ in open(f'{ROOT}/results/ledger.jsonl'))
 # overlay re-run outputs (only the listed files; the 3D-flight cache is derived from the track, so it is dropped)
@@ -29,6 +38,14 @@ for d in dirs:
     if os.path.exists(f'{dst}/flight3d_cache.pkl') and os.path.exists(f'{d}/rallies_ball.csv'): os.remove(f'{dst}/flight3d_cache.pkl')
     if os.path.exists(f'{dst}/pose.npz') and os.path.exists(f'{dst}/rallies_ball.csv'): open(f'{dst}/features.done', 'w').write('ok')
     print('overlay', m, sorted(os.listdir(d)), flush=True)
+if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) wherever a scene.npy (main-camera score) exists
+    sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, clean_track
+    for sc in glob.glob(f'{ROOT}/data/work/*/scene.npy'):
+        d = os.path.dirname(sc); fm = pd.read_csv(f'{d}/framemap.csv'); rb = pd.read_csv(f'{d}/rallies_ball.csv')
+        out, st = clean_track.clean(rb, np.load(sc), (fm.set.values * 1000 + fm.rally.values)[:len(rb)])
+        out.to_csv(f'{d}/rallies_ball.csv', index=False)
+        if os.path.exists(f'{d}/flight3d_cache.pkl'): os.remove(f'{d}/flight3d_cache.pkl')
+        print('clean', os.path.basename(d), st, flush=True)
 for j in CFG.get('jobs', []):
     cmd = [sys.executable, 'perception/hillclimb.py', j['model'], json.dumps(j.get('over', {}))]
     if j.get('baseline'): cmd.append('--baseline')

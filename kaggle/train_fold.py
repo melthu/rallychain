@@ -16,7 +16,8 @@ DATA = '/tmp/tn_ft'; os.makedirs(DATA, exist_ok=True)
 for t in glob.glob('/kaggle/input/**/tn_ft/*.tar', recursive=True):
     m = os.path.basename(t)[:-4]
     if m in TEST or os.path.exists(f'{DATA}/{m}'): continue
-    tarfile.open(t).extractall(DATA)
+    if os.path.isfile(t): tarfile.open(t).extractall(DATA)
+    else: shutil.copytree(glob.glob(f'{t}/**/meta.json', recursive=True)[0].rsplit('/', 1)[0], f'{DATA}/{m}')
 have = sorted(m for m in os.listdir(DATA) if os.path.exists(f'{DATA}/{m}/labels.csv'))
 train = [m for m in have if m not in held and m in set(F.match)]; val = [m for m in have if m in held]
 print('train', len(train), 'val', len(val), flush=True)
@@ -30,7 +31,10 @@ shutil.rmtree(DATA, ignore_errors=True)
 WORK = f'{ROOT}/data/work'; os.makedirs(WORK, exist_ok=True)
 for t in glob.glob('/kaggle/input/**/rc-clips-*/**/*.tar', recursive=True) + glob.glob('/kaggle/input/rc-clips-*/*.tar'):
     m = os.path.basename(t)[:-4]
-    if m in held: tarfile.open(t).extractall(WORK)
+    if m in held and os.path.isfile(t): tarfile.open(t).extractall(WORK)
+for d in glob.glob('/kaggle/input/**/rallies.mp4', recursive=True):   # Kaggle may unpack dataset tars itself
+    m = os.path.basename(os.path.dirname(d))
+    if m in held and not os.path.exists(f'{WORK}/{m}/rallies.mp4'): shutil.copytree(os.path.dirname(d), f'{WORK}/{m}', dirs_exist_ok=True)
 ms = sorted(m for m in held if os.path.exists(f'{WORK}/{m}/rallies.mp4'))
 for m in ms:
     if os.path.exists(f'{WORK}/{m}/rallies_ball.csv'): os.remove(f'{WORK}/{m}/rallies_ball.csv')

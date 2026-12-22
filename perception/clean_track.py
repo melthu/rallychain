@@ -1,0 +1,40 @@
+"""Automatic shuttle-track cleanup (no labels): main-camera filter, jump-and-return removal, short-gap refill.
+clean(rb, scene, seg) -> (clean DataFrame Frame,Visibility,X,Y, stats). Steps, in order:
+  1 off-camera: frames whose thumbnail correlates < OFF_CORR with the match's main-camera view (shuttle_labels.scene)
+    -> no shuttle (close-ups, replays, alternate angles, overlays)
+  2 excursions: runs of 1..MAX_EXC visible frames that sit > JUMP px from the line joining the points before and after,
+    while those two points are < JUMP px apart (tracker snapped to a board/shoe/light and came back) -> removed
+  3 isolated: a single point > JUMP px from both neighbours -> removed
+  4 refill: gaps of <= MAX_GAP frames inside one rally window and main camera, cubic through +-K points (shuttle_labels.fill)
+python perception/clean_track.py <rallies_ball.csv> <scene.npy> <framemap.csv> <out.csv>"""
+import sys, os, numpy as np, pandas as pd
+sys.path.insert(0, os.path.dirname(__file__))
+import shuttle_labels as SL
+JUMP, MAX_EXC = 60, 5
+
+def clean(rb, scene, seg):
+    n = len(rb); x = rb.X.values.astype(float); y = rb.Y.values.astype(float); v = rb.Visibility.values > 0
+    main = np.r_[scene, np.zeros(max(0, n - len(scene)))][:n] >= SL.OFF_CORR; st = dict(frames=n, main=int(main.sum()), vis_raw=int(v.sum()))
+    st['off_camera_removed'] = int((v & ~main).sum()); v = v & main
+    exc = np.zeros(n, bool)
+    for L in range(1, MAX_EXC + 1):
+        for i in np.where(v[1:n - L])[0] + 1:
+            if not (v[i - 1] and v[i + L - 1] and v[i + L] and v[i:i + L].all() and seg[i - 1] == seg[i + L]): continue
+            if np.hypot(x[i - 1] - x[i + L], y[i - 1] - y[i + L]) >= JUMP: continue
+            t = np.arange(1, L + 1) / (L + 1); mx = x[i - 1] + t * (x[i + L] - x[i - 1]); my = y[i - 1] + t * (y[i + L] - y[i - 1])
+            if np.hypot(x[i:i + L] - mx, y[i:i + L] - my).min() > JUMP: exc[i:i + L] = True
+    st['excursion_removed'] = int(exc.sum()); v &= ~exc
+    xp, yp = np.r_[np.nan, np.where(v, x, np.nan)[:-1]], np.r_[np.nan, np.where(v, y, np.nan)[:-1]]
+    xn, yn = np.r_[np.where(v, x, np.nan)[1:], np.nan], np.r_[np.where(v, y, np.nan)[1:], np.nan]
+    iso = v & ~(np.hypot(x - xp, y - yp) <= JUMP) & ~(np.hypot(x - xn, y - yn) <= JUMP) & (np.isfinite(xp) | np.isfinite(xn))
+    st['isolated_removed'] = int(iso.sum()); v &= ~iso
+    xi, yi, m = SL.fill(np.where(v, x, np.nan), np.where(v, y, np.nan), v, np.where(main, seg, -1 - np.arange(n)))
+    m &= ~v & main; st['refilled'] = int(m.sum())
+    X = np.where(v, x, np.where(m, xi, 0)); Y = np.where(v, y, np.where(m, yi, 0)); V = (v | m).astype(int)
+    st['vis_clean'] = int(V.sum())
+    return pd.DataFrame({'Frame': rb.Frame.values, 'Visibility': V, 'X': np.round(X).astype(int), 'Y': np.round(Y).astype(int)}), st
+
+if __name__ == '__main__':
+    rb = pd.read_csv(sys.argv[1]); sc = np.load(sys.argv[2]); fm = pd.read_csv(sys.argv[3])
+    seg = (fm.set.values * 1000 + fm.rally.values)[:len(rb)]
+    out, st = clean(rb, sc, seg); out.to_csv(sys.argv[4], index=False); print(st)
