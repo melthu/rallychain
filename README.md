@@ -54,7 +54,9 @@ The shuttle is tracked with TrackNetV3 [4] and player poses with YOLO11 [5]. Gra
 
 The 18 ShuttleSet types are grouped into 15 shots (Figure 3g). Direction is defined by dividing the singles court into three equal lanes: from a side lane a shot goes straight, middle or cross, and from the center lane it goes left, middle or right. The model factorizes
 
-$$P(\text{call} \mid h) = P(\text{shot} \mid h)\; P(\text{direction} \mid \text{shot}, h).$$
+```math
+P(\text{call} \mid h) = P(\text{shot} \mid h)\; P(\text{direction} \mid \text{shot}, h).
+```
 
 The shot model is a log-linear blend of LightGBM, CatBoost [7] and a two-layer neural network, with weights fitted on the other folds. All three read the same features: court geometry in the hitter's frame, counts over the rally, each player's earlier shots in the match, and tempo. Direction is predicted by a separate LightGBM model conditioned on the shot. A small per-player correction, regularized toward zero and learned only from earlier rallies of the same match, is then applied to both factors. Expected landing points come from a transformer with a Gaussian-mixture output.
 
@@ -62,7 +64,9 @@ The shot model is a log-linear blend of LightGBM, CatBoost [7] and a two-layer n
 
 $V$ averages gradient-boosted trees with a regularized logistic regression and does not use player identities. $Q$ is a gradient-boosted model of the rally winner given the state and the shot. The recommended shot is
 
-$$a^*(h) = \arg\max_{a \,:\, \pi(a \mid h) \ge 0.05} Q(h, a),$$
+```math
+a^*(h) = \arg\max_{a \,:\, \pi(a \mid h) \ge 0.05} Q(h, a),
+```
 
 where $\pi$ is an estimate of how often professionals play each shot in that state. This is a change to one stroke, with normal play afterwards. Since no label states which shot was best, the recommendation is evaluated with a doubly robust off-policy estimate [8] on real rallies and by simulation.
 
