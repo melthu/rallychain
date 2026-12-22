@@ -6,6 +6,10 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
+if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
+STEPS = {'overlay': [], 'clean': []}   # what really ran, written into every ledger line of this kernel
 subprocess.run('pip install -q parse lightgbm 2>&1 | tail -1', shell=True)
 W = '/kaggle/working'; ROOT = '/tmp/rallychain'
 tarfile.open(glob.glob('/kaggle/input/**/rallychain_code.tgz', recursive=True)[0]).extractall('/tmp')
@@ -37,7 +41,7 @@ for d in dirs:
         if f in KEEP or not os.path.exists(f'{dst}/{f}'): shutil.copy(f'{d}/{f}', dst)
     if os.path.exists(f'{dst}/flight3d_cache.pkl') and os.path.exists(f'{d}/rallies_ball.csv'): os.remove(f'{dst}/flight3d_cache.pkl')
     if os.path.exists(f'{dst}/pose.npz') and os.path.exists(f'{dst}/rallies_ball.csv'): open(f'{dst}/features.done', 'w').write('ok')
-    print('overlay', m, sorted(os.listdir(d)), flush=True)
+    STEPS['overlay'].append(m); print('overlay', m, sorted(os.listdir(d)), flush=True)
 if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) wherever a scene.npy (main-camera score) exists
     sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, clean_track
     for sc in glob.glob(f'{ROOT}/data/work/*/scene.npy'):
@@ -45,14 +49,24 @@ if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) whe
         out, st = clean_track.clean(rb, np.load(sc), (fm.set.values * 1000 + fm.rally.values)[:len(rb)])
         out.to_csv(f'{d}/rallies_ball.csv', index=False)
         if os.path.exists(f'{d}/flight3d_cache.pkl'): os.remove(f'{d}/flight3d_cache.pkl')
-        print('clean', os.path.basename(d), st, flush=True)
+        STEPS['clean'].append(os.path.basename(d)); print('clean', os.path.basename(d), st, flush=True)
 for j in CFG.get('jobs', []):
     cmd = [sys.executable, 'perception/hillclimb.py', j['model'], json.dumps(j.get('over', {}))]
     if j.get('baseline'): cmd.append('--baseline')
     if j.get('decide'): cmd += ['--decide', j['decide']]
     env = dict(os.environ, HC_SPLITS=','.join(j.get('splits', ['A', 'B'])), HC_SEEDS=','.join(map(str, j.get('seeds', [0, 1, 2]))))
-    subprocess.run(cmd, cwd=ROOT, env=env)
-L = open(f'{ROOT}/results/ledger.jsonl').read().splitlines()[n0:]
+    if subprocess.run(cmd, cwd=ROOT, env=env).returncode: raise SystemExit(f'job failed: {j}')
+if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked for but ran on no match')
+ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
+L, same = [], []
+for r in ALL[n0:]:
+    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean'])}
+    for b in ALL[:n0]:   # a run that scores exactly like an earlier different model probably changed nothing
+        if b.get('kind') == 'run' and b.get('model') != r.get('model') and b.get('split') == r.get('split') and b.get('seed') == r.get('seed') \
+                and b.get('matches') == r.get('matches') and b.get('overall') == r.get('overall'):
+            r['identical_to'] = b['model']; same.append((r['model'], b['model']))
+    L.append(json.dumps(r))
 open(f'{W}/ledger_new.jsonl', 'w').write('\n'.join(L) + '\n')
 if os.path.isdir(f'{ROOT}/data/pred'): shutil.copytree(f'{ROOT}/data/pred', f'{W}/pred', dirs_exist_ok=True)
 print('total min', round((time.time() - t0) / 60, 1), flush=True)
+if same: raise SystemExit(f'IDENTICAL to an earlier model (nothing changed?): {same}')

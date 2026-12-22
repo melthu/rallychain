@@ -7,6 +7,8 @@ import pandas as pd, strokes, evaluate
 from rallychain.eval import ledger, accept
 
 def run_all(model, over, seeds=(0, 1, 2), splits=('A', 'B')):
+    bad = set(over) - set(strokes.CFG)
+    if bad: raise SystemExit(f'unknown stroke setting(s) {sorted(bad)}: known {sorted(strokes.CFG)}')   # a typo must not run as the baseline
     ms = strokes.ready(); strokes.CFG.update(over); G = evaluate.gold_table(); G = G[G.match.isin(ms)]
     for sp in splits:
         for sd in seeds:

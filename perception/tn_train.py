@@ -32,8 +32,11 @@ def heat(lab, dev):
     yy, xx = _GRID[dev]; lab = lab.to(dev); x, y, v = lab[..., 0, None, None], lab[..., 1, None, None], lab[..., 2, None, None]
     return (((yy - y) ** 2 + (xx - x) ** 2 <= SIG ** 2) & (v > 0)).float()
 
-def wbce(p, y):
-    p = p.clamp(1e-7, 1 - 1e-7); return -((1 - p) ** 2 * y * torch.log(p) + p ** 2 * (1 - y) * torch.log(1 - p)).mean()
+def wbce(p, y, m=None):
+    """m: (B, SEQ) mask of frames with a known label (vis >= 0); unlabelled frames (vis = -1, tn_export_hard.py) are left out."""
+    p = p.clamp(1e-7, 1 - 1e-7); l = -((1 - p) ** 2 * y * torch.log(p) + p ** 2 * (1 - y) * torch.log(1 - p))
+    if m is None: return l.mean()
+    m = m.to(l.device, l.dtype)[..., None, None]; return (l * m).sum() / (m.sum() * l.shape[-1] * l.shape[-2]).clamp(min=1)
 
 @torch.no_grad()
 def evaluate(model, dl, dev, tol=4.0):
@@ -43,6 +46,7 @@ def evaluate(model, dl, dev, tol=4.0):
         for b in range(len(P)):
             for i in range(SEQ):
                 h = P[b, i]; x, y, v = lab[b, i].numpy(); det = h.max() > .5
+                if v < 0: continue
                 if det:
                     _, th = cv2.threshold((h > .5).astype(np.uint8), 0, 1, cv2.THRESH_BINARY)
                     cs, _ = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE); bx = max((cv2.boundingRect(q) for q in cs), key=lambda r: r[2] * r[3])
@@ -61,7 +65,8 @@ def main():
     ap = argparse.ArgumentParser()
     for a in ['--data', '--tn', '--train', '--val', '--out']: ap.add_argument(a)
     ap.add_argument('--epochs', type=int, default=4); ap.add_argument('--lr', type=float, default=1e-4); ap.add_argument('--bs', type=int, default=8)
-    ap.add_argument('--ckpt', default=None); ap.add_argument('--limit', type=int, default=0); ap.add_argument('--device', default=None); ap.add_argument('--val_n', type=int, default=0); a = ap.parse_args()
+    ap.add_argument('--ckpt', default=None); ap.add_argument('--limit', type=int, default=0); ap.add_argument('--device', default=None); ap.add_argument('--val_n', type=int, default=0)
+    ap.add_argument('--hard', default=None); ap.add_argument('--hard_rep', type=int, default=1); a = ap.parse_args()
     sys.path.insert(0, a.tn); from utils.general import get_model
     dev = 'cuda' if torch.cuda.is_available() else ('mps' if torch.backends.mps.is_available() else 'cpu')
     dev = a.device or dev
@@ -70,6 +75,9 @@ def main():
     net = torch.nn.DataParallel(model) if dev == 'cuda' and torch.cuda.device_count() > 1 else model
     tr = Seqs(a.data, a.train.split(','), flip=True); va = Seqs(a.data, a.val.split(','))
     if a.limit: tr.items, va.items = tr.items[:a.limit], va.items[:a.limit]
+    if a.hard:   # eye-labelled hard sequences of training matches only, repeated hard_rep times
+        hm = [m for m in os.listdir(a.hard) if m in set(a.train.split(','))]; hs = Seqs(a.hard, hm, flip=True)
+        tr.items += hs.items * a.hard_rep; print('hard', hm, len(hs.items), 'x', a.hard_rep, flush=True)
     if a.val_n and len(va.items) > a.val_n: va.items = [va.items[i] for i in np.linspace(0, len(va.items) - 1, a.val_n).astype(int)]
     dl = DataLoader(tr, a.bs, shuffle=True, num_workers=os.cpu_count(), drop_last=True, persistent_workers=True); dv = DataLoader(va, a.bs, num_workers=os.cpu_count())
     log = dict(train=a.train, val=a.val, n_train=len(tr), n_val=len(va), base=evaluate(net, dv, dev)); print('base', log['base'], flush=True)
@@ -78,7 +86,7 @@ def main():
         model.train(); t = time.time(); ls = []
         for X, lab in dl:
             with torch.autocast(device_type='cuda', enabled=dev == 'cuda'):
-                loss = wbce(net(X.to(dev, non_blocking=True)).float(), heat(lab, dev))
+                loss = wbce(net(X.to(dev, non_blocking=True)).float(), heat(lab, dev), lab[..., 2] >= 0)
             opt.zero_grad(); scaler.scale(loss).backward(); scaler.step(opt); scaler.update(); ls.append(loss.item())
         ev = evaluate(net, dv, dev); log['epochs'].append(dict(ep=ep, loss=float(np.mean(ls)), sec=time.time() - t, val=ev)); print(log['epochs'][-1], flush=True)
         ck2 = dict(ck); ck2['model'] = model.state_dict(); ck2['param_dict'] = dict(ck['param_dict'], finetune=dict(train=a.train, ep=ep, lr=a.lr))

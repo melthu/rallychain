@@ -148,6 +148,16 @@ def ends_rule(F, orient):
         for i, sg in enumerate(s3): flip[sg] = 0 if i < k else 1
     return flip
 
+def appearance_ok(F, orient, min_agree=0.9):
+    """True if torso-appearance identities follow the change of ends between sets 1 and 2 (players swap ends every set).
+    When they don't (e.g. the clusters split near-lit from far-lit players, so the near player is "the same" all match),
+    names from appearance swap whole sets; ends_auto then falls back to the change-of-ends rule."""
+    if not orient: return False
+    R = F.groupby('seg').set.first(); sets = {sg: R[sg] for sg in orient if sg in R.index and R[sg] in (1, 2)}
+    if not any(v == 1 for v in sets.values()) or not any(v == 2 for v in sets.values()): return True   # nothing to check
+    agree = np.mean([orient[sg] == (0 if st == 1 else 1) for sg, st in sets.items()])
+    return max(agree, 1 - agree) >= min_agree
+
 _meta = None
 def start_near(m):
     """Name of the player on the near side in set 1, from match metadata (downcourt) -- documented, one bit per match."""
@@ -192,7 +202,7 @@ def run(split='A', seed=0, name='v0', matches=None):
                 ok = np.isfinite(lx) & np.isfinite(ly); S['landing_cx'] = S.landing_cx.astype(float); S['landing_cy'] = S.landing_cy.astype(float)
                 S.loc[ok, 'landing_cx'] = lx[ok] * camera.U + 25; S.loc[ok, 'landing_cy'] = ly[ok] * camera.U + 150
             orient = identities(m, F, S); a, b = start_near(m)
-            if CFG.get('ends_rule'):
+            if CFG.get('ends_rule') or (CFG.get('ends_auto') and not appearance_ok(F, orient)):
                 near_name = {sg: (a if fl == 0 else b) for sg, fl in ends_rule(F, orient).items()}
             elif orient:
                 o1 = pd.Series(orient); ref = o1[F.loc[F.seg.isin(o1.index)].groupby('seg').set.first() == 1].mode()
