@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(f3d=False, land3d=False, ends_rule=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(f3d=False, land3d=True, ends_rule=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -189,7 +189,7 @@ def run(split='A', seed=0, name='v0', matches=None):
                 import camera
                 sg = np.where(S.side == 'near', -1, 1); last = S.is_last.values == 1
                 lx = np.where(last, S.f3_land_x, S.f3_end_x); ly = 6.7 + sg * np.where(last, S.f3_land_dnet, S.f3_end_dnet)
-                ok = np.isfinite(lx) & np.isfinite(ly)
+                ok = np.isfinite(lx) & np.isfinite(ly); S['landing_cx'] = S.landing_cx.astype(float); S['landing_cy'] = S.landing_cy.astype(float)
                 S.loc[ok, 'landing_cx'] = lx[ok] * camera.U + 25; S.loc[ok, 'landing_cy'] = ly[ok] * camera.U + 150
             orient = identities(m, F, S); a, b = start_near(m)
             if CFG.get('ends_rule'):
