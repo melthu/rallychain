@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(f3d=False, land3d=True, ends_rule=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -21,7 +21,7 @@ def clk(m):
 _cache = {}
 def frames(m, gold):
     if m not in _cache:
-        F = framefeat.load(m); g = gold[gold.match == m]; c = framefeat.clock(m, g, F)
+        framefeat.POSE_SCENE = CFG.get('pose_scene', False); F = framefeat.load(m); g = gold[gold.match == m]; c = framefeat.clock(m, g, F)
         F = framefeat.gold_targets(F, g, c); F['match'] = m; _cache[m] = F
     return _cache[m]
 

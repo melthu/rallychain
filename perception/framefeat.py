@@ -10,11 +10,17 @@ LAGS = [-8, -6, -4, -3, -2, -1, 1, 2, 3, 4, 6, 8]
 def _interp(v, ok, max_gap=8):
     s = pd.Series(np.where(ok, v, np.nan)); return s.interpolate(limit=max_gap, limit_area='inside').values
 
+POSE_SCENE = False   # set by strokes.CFG['pose_scene']
+
 def load(match):
     W = f'{WORK}/{match}'
     fm = pd.read_csv(f'{W}/framemap.csv'); b = pd.read_csv(f'{W}/rallies_ball.csv').set_index('Frame').reindex(range(len(fm)))
     P = np.load(f'{W}/pose.npz'); kp, feet, box = P['kp'], P['feet'], P['box']
     n = min(len(fm), len(kp)); fm = fm.iloc[:n].copy()
+    if POSE_SCENE and os.path.exists(f'{W}/scene.npy'):   # pose off the main camera (close-ups, low camera) is not court pose
+        sc = np.load(f'{W}/scene.npy'); off = np.r_[sc, np.zeros(max(0, n - len(sc)))][:n] < 0.85
+        kp, feet, box = kp.astype(np.float32).copy(), feet.astype(np.float32).copy(), box.astype(np.float32).copy()
+        kp[:n][off] = np.nan; feet[:n][off] = np.nan; box[:n][off] = np.nan
     vis = (b.Visibility.fillna(0).values[:n] > 0)
     F = pd.DataFrame({'src_frame': fm.src_frame.values, 'set': fm.set.values, 'rally': fm.rally.values})
     # segment id: contiguous runs of the same window (rally)
