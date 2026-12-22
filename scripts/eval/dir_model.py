@@ -74,6 +74,40 @@ def features(split, blocks):
     return t, X
 
 
+def mlp_dir(X, t, yd, ok, fold, matches, seed, threads):
+    """P(dir | features, type) with an MLP; type one-hot, predicted at all 18 types."""
+    import torch
+    from rallychain.eval.models import _mlp_train
+    torch.set_num_threads(threads)
+    Xn = X.drop(columns=["shot_type"])
+    cats = [c for c in Xn.columns if str(Xn[c].dtype) == "category"]
+    num = Xn.drop(columns=cats).to_numpy(float); miss = np.isnan(num); keep = miss.any(0)
+    oh = pd.get_dummies(Xn[cats].astype(str)).to_numpy(float)
+    yt = np.minimum(t.y.to_numpy(), N_TYPES - 1)
+    Pd = np.zeros((len(t), N_TYPES, 3), np.float32)
+    for f in range(5):
+        tr, te = (fold != f) & ok, fold == f
+        es = np.isin(matches, list(_inner_es(matches[fold != f], f))) & tr
+        fit = tr & ~es
+        mu = np.nanmean(num[fit], 0); sd = np.nanstd(num[fit], 0) + 1e-6
+        base = np.concatenate([np.nan_to_num((num - mu) / sd).clip(-6, 6), miss[:, keep], oh], 1)
+        def design(types):
+            return torch.tensor(np.concatenate([base, np.eye(N_TYPES)[types]], 1), dtype=torch.float32)
+        A = design(yt); Y = torch.tensor(np.where(ok, yd, 0))
+        # train once; predict each type by swapping the one-hot (te rows only)
+        nets = {}
+        def keep_net(net):
+            nets["n"] = net
+        P_true = _mlp_train(A, Y, fit, es, te, seed, 512, 2, 0.3, 5e-4, 1e-3, 3, return_net=keep_net)
+        net = nets["n"]
+        with torch.no_grad():
+            for k in range(N_TYPES):
+                Ak = design(np.full(len(t), k))[np.where(te)[0]]
+                Pd[te, k] = torch.softmax(net(Ak), -1).numpy()
+        print("mlp dir fold", f, flush=True)
+    return Pd
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("name")
@@ -82,6 +116,7 @@ def main():
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--prm", default="{}", help="JSON overrides of the LightGBM params")
+    ap.add_argument("--mlp", action="store_true", help="MLP (2x512) instead of LightGBM, shot type one-hot")
     a = ap.parse_args()
     import lightgbm as lgb
     from rallychain.lgbm_features import PARAMS, REG
@@ -94,7 +129,9 @@ def main():
             prm = {**PARAMS, **REG, "objective": "multiclass", "num_class": 3, "learning_rate": 0.02,
                    "feature_fraction": 0.6, "lambda_l2": 10.0, "seed": seed, "num_threads": a.threads, **json.loads(a.prm)}
             Pd = np.zeros((len(t), N_TYPES, 3), np.float32)
-            for f in range(5):
+            if a.mlp:
+                Pd = mlp_dir(X, t, yd, ok, fold, matches, seed, a.threads)
+            for f in ([] if a.mlp else range(5)):
                 tr, te = (fold != f) & ok, fold == f
                 es = np.isin(matches, list(_inner_es(matches[fold != f], f))) & tr
                 fit = tr & ~es
