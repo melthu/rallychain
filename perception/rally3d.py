@@ -66,7 +66,7 @@ def build(match, S, rallies=None, pose_stride=1):
             if i1 is None:  # last flight: stop where it reaches the floor
                 below = np.where(P[:, 2] <= 0)[0]
                 if len(below): P = P[:below[0] + 1]; P[-1, 2] = 0
-            segs.append(dict(uv=uv.astype(float), vis=v, p_hit=p_hit, p0=ft['p0'], v0=ft['v0'], i0=int(i0), end=end, last=i1 is None))
+            segs.append(dict(uv=uv.astype(float), vis=v, p_hit=p_hit, p_end=p_end, p0=ft['p0'], v0=ft['v0'], i0=int(i0), end=end, last=i1 is None))
             flights.append(dict(i0=int(i0), n=len(P), P=P.round(3).tolist(), rms_px=ft['rms_px'], speed0=ft['speed0'], side=sides[k]))
             checks.append(dict(match=match, set=s, rally=r, k=k, rms_px=ft['rms_px'], med_px=ft['med_px'], speed0=ft['speed0'],
                                z0=float(ft['p0'][2]), last=i1 is None, land_x=float(P[-1, 0]), land_y=float(P[-1, 1])))

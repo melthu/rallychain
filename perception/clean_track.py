@@ -29,7 +29,7 @@ def clean(rb, scene, seg):
     iso = v & ~(np.hypot(x - xp, y - yp) <= JUMP) & ~(np.hypot(x - xn, y - yn) <= JUMP) & (np.isfinite(xp) | np.isfinite(xn))
     st['isolated_removed'] = int(iso.sum()); v &= ~iso
     # 5 one-way jumps: a jump > JUMP px into a spot where the track then sits still (a sign, a light): drop until it moves on
-    # 6 after landing: once the rally's last flight has come to rest, nothing more is shuttle flight in this window
+    # 6 after landing (still for 15 frames, so the slow apex of a high lift does not count): once the rally's last flight has come to rest, nothing more is shuttle flight in this window
     def still(i, L=5, r=12): j = [k for k in range(i, min(n, i + L)) if v[k]]; return len(j) >= L - 1 and np.hypot(x[j] - x[j[0]], y[j] - y[j[0]]).max() < r
     oneway = np.zeros(n, bool); after = np.zeros(n, bool)
     vi = np.where(v)[0]
@@ -46,7 +46,7 @@ def clean(rb, scene, seg):
         if not len(runs): continue
         last = runs[-1] + 9   # index into idx of the end of the last long flight run
         for q in range(last, len(idx) - 5):
-            if still(idx[q], 8, 10): after[idx[q] + 6:] |= (seg[idx[q] + 6:] == sg) & v[idx[q] + 6:]; break
+            if still(idx[q], 15, 14): after[idx[q] + 6:] |= (seg[idx[q] + 6:] == sg) & v[idx[q] + 6:]; break
     st['after_landing_removed'] = int(after.sum()); v &= ~after
     xi, yi, m = SL.fill(np.where(v, x, np.nan), np.where(v, y, np.nan), v, np.where(main, seg, -1 - np.arange(n)))
     m &= ~v & main; st['refilled'] = int(m.sum())
