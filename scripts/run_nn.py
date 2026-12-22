@@ -57,6 +57,8 @@ CONFIGS = {
     "C_memory_xs_loop": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True,
                              layers=1, loops=3),
     "C_memory_xs_land3": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True, w_land=3.0),
+    "C_memory_xs_dir": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo", "fromlane"), extra_skip=True,
+                            w_land=3.0, w_dir=1.0),
     "C_memory_xs": dict(BASE, memory=True, extra=("rally", "memory", "memory2", "tempo"), extra_skip=True),
     "C_players_memory": dict(BASE, players=True, memory=True),
     "C_gru_players": dict(BASE, kind="gru", players=True),
@@ -127,7 +129,8 @@ def build_model(cfg, n_players, fit_rs, match_ids, pids, seed):
                            window=cfg.get("window"), contact=cfg.get("contact", True),
                            pressure=cfg.get("pressure", True), drop=cfg.get("drop", 0.1),
                            p_mask=cfg.get("p_mask", 0.1), w_land=cfg.get("w_land", 1.0), ls=cfg.get("ls", 0.0),
-                           n_ctx=cfg.get("n_ctx", 9), extra_skip=cfg.get("extra_skip", False), loops=cfg.get("loops", 1))
+                           n_ctx=cfg.get("n_ctx", 9), extra_skip=cfg.get("extra_skip", False), loops=cfg.get("loops", 1),
+                           w_dir=cfg.get("w_dir", 0.0))
     ae = StrokeAE(d=96, zdim=32, vq=cfg.get("vq", 0))
     ep = cfg.get("pretrain", 15)
     if ep:  # stage 1: masked stroke autoencoder on the fold's training strokes only
@@ -147,7 +150,7 @@ def build_model(cfg, n_players, fit_rs, match_ids, pids, seed):
 def gather(model, rs, match_ids, pids, by_match):
     """Predictions for every target stroke in rs: P (N,18), landing summary, row idx."""
     model.eval()
-    out = {k: [] for k in ["P", "y", "idx", "land_true", "land_mean", "land_mode_true", "land_nll", "land_mix"]}
+    out = {k: [] for k in ["P", "y", "idx", "land_true", "land_mean", "land_mode_true", "land_nll", "land_mix", "P_dir"]}
     with torch.no_grad():
         for sub, b in batches(rs, 128, None, by_match, match_ids, pids, shuffle=False):
             P, h = model.predict(b)
@@ -172,7 +175,9 @@ def gather(model, rs, match_ids, pids, by_match):
                 nll[lk] = model.head.land_nll(hm[lk], yt[lk], lt[lk])
             out["land_nll"].append(nll.numpy())
             out["land_true"].append(np.where(lk.unsqueeze(-1).numpy(), lt.numpy(), np.nan))
-    return {k: np.concatenate(v) for k, v in out.items()}
+            if getattr(model, "dir_head", None) is not None:
+                out["P_dir"].append(model.dir_probs(hm).numpy().astype(np.float32))
+    return {k: np.concatenate(v) for k, v in out.items() if v}
 
 
 def land_err(a, b):

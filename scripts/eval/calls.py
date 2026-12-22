@@ -126,6 +126,28 @@ def adapt_direction(Pdir, t, split):
     return out, {"dir_adapter_params": chosen}
 
 
+def _load_dir(m, split, seed, t):
+    """P_dir (N,18,3) of a direction model: its g1dir OOF, else the P_dir saved with a g1 NN run."""
+    p = oof_path("g1dir", m, split, seed)
+    z = np.load(p if os.path.exists(p) else oof_path("g1", m, split, seed)); o = np.argsort(z["idx"])
+    assert (z["idx"][o] == t.index.to_numpy()).all()
+    return z["P_dir"][o].astype(np.float64)
+
+
+def _fit_pool(A, B, t):
+    """Log-linear pool of two P(dir | type) sources; weight per fold fit on the other folds by the
+    direction log loss at the TRUE type."""
+    fold = t.fold.to_numpy(); ytype = np.minimum(t.y.to_numpy(), 17); yd = t.c_dir.to_numpy()
+    ok = t.c_call.to_numpy() >= 0; grid = np.linspace(0, 1, 21)
+    out = np.zeros_like(B); ws = []
+    for f in np.unique(fold):
+        tr = (fold != f) & ok; te = fold == f; rt = np.arange(tr.sum())
+        ll = [-np.log(_pool(A[tr], B[tr], w)[rt, ytype[tr], yd[tr]]).mean() for w in grid]
+        w = float(grid[int(np.argmin(ll))]); ws.append(w)
+        out[te] = _pool(A[te], B[te], w)
+    return out, ws
+
+
 def convert(type_model, land, dirm, splits, seeds, adapt_dir=False):
     for split in splits:
         t = table(split); fl = t.c_from_lane.to_numpy(); fold = t.fold.to_numpy()
@@ -140,22 +162,14 @@ def convert(type_model, land, dirm, splits, seeds, adapt_dir=False):
                 mix = zl["land_mix"][ol].astype(np.float64)
                 Pdir_land = np.einsum("ntl,nld->ntd", C.lane_given_type(mix), C.lane_to_dir_matrix(fl))
                 Pa = C.area_from_types(P, mix)
-            if dirm:
-                zd = np.load(oof_path("g1dir", dirm, split, seed)); od = np.argsort(zd["idx"])
-                assert (zd["idx"][od] == t.index.to_numpy()).all()
-                Pdir_dir = zd["P_dir"][od].astype(np.float64)
             ws = []
+            if dirm:  # one direction model, or two joined by "+" (pooled, weight fit on the other folds)
+                srcs = [_load_dir(m, split, seed, t) for m in dirm.split("+")]
+                Pdir_dir = srcs[0]
+                if len(srcs) == 2:
+                    Pdir_dir, ws = _fit_pool(srcs[0], srcs[1], t)
             if Pdir_land is not None and Pdir_dir is not None:
-                # weight per fold, fit on the other folds by direction log loss at the TRUE type
-                ytype = np.minimum(t.y.to_numpy(), 17); yd = t.c_dir.to_numpy(); ok = t.c_call.to_numpy() >= 0
-                Pdir = np.zeros_like(Pdir_dir)
-                for f in np.unique(fold):
-                    tr = (fold != f) & ok; te = fold == f
-                    grid = np.linspace(0, 1, 21)
-                    rt = np.arange(tr.sum())
-                    ll = [-np.log(_pool(Pdir_land[tr], Pdir_dir[tr], w)[rt, ytype[tr], yd[tr]]).mean() for w in grid]
-                    w = float(grid[int(np.argmin(ll))]); ws.append(w)
-                    Pdir[te] = _pool(Pdir_land[te], Pdir_dir[te], w)
+                Pdir, ws2 = _fit_pool(Pdir_land, Pdir_dir, t); ws = [ws, ws2] if ws else ws2
                 name = f"calls:{type_model}|land={land}|dir={dirm}"
             elif Pdir_dir is not None:
                 Pdir = Pdir_dir; name = f"calls:{type_model}|dir={dirm}"
