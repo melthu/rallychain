@@ -22,18 +22,18 @@ from scipy.special import ndtr
 from .data import N_TYPES, SHOT_TYPES
 
 # ---- shot groups (how players talk) ----
-# mel Dec 21: replies to attacks are told apart (block / long return / counter drive), and rear-court
-# drives apart from mid-court drives; smash and half smash stay apart (sit back vs get low).
+# mel Dec 21: replies to attacks are told apart (short return / long return / defensive return drive), and back-court
+# drives apart from (mid-court) drives; mel Dec 22: groups keep the ShuttleSet names; smash and half smash stay apart (sit back vs get low).
 # Checked on the 72 tuning matches: short return, long return and defensive return drive answer a
 # smash, half smash or net kill 70-85% of the time; drive (3.5 m from the net) and driven flight
 # (2.3 m) are mid-court, back-court drive is 5.8 m back.
-GROUPS = ["clear", "drop", "smash", "half smash", "rear-court drive", "net", "net kill", "push", "lift",
-          "mid-court drive", "block", "long return", "counter drive", "short serve", "long serve"]
+GROUPS = ["clear", "drop", "smash", "half smash", "back-court drive", "net", "net kill", "push", "lift",
+          "drive", "short return", "long return", "defensive return drive", "short serve", "long serve"]
 TYPE2GROUP_NAME = {
     "clear": "clear", "drop": "drop", "passive drop": "drop", "smash": "smash", "half smash": "half smash",
-    "back-court drive": "rear-court drive", "net": "net", "cross net": "net", "net kill": "net kill",
-    "push": "push", "lift": "lift", "drive": "mid-court drive", "driven flight": "mid-court drive",
-    "short return": "block", "long return": "long return", "defensive return drive": "counter drive",
+    "back-court drive": "back-court drive", "net": "net", "cross net": "net", "net kill": "net kill",
+    "push": "push", "lift": "lift", "drive": "drive", "driven flight": "drive",
+    "short return": "short return", "long return": "long return", "defensive return drive": "defensive return drive",
     "short service": "short serve", "long service": "long serve",
 }
 G = len(GROUPS)
