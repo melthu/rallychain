@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -84,6 +84,23 @@ def stroke_feats(F, S):
             sp = [np.hypot(W[f'sw_{w}x{a:+d}'] - W[f'sw_{w}x{b:+d}'], W[f'sw_{w}y{a:+d}'] - W[f'sw_{w}y{b:+d}']) for a, b in ((-8, -6), (-6, -4), (-4, -2), (-2, 0), (0, 2), (2, 4))]
             with np.errstate(all='ignore'): W[f'sw_{w}_vmax'] = np.nanmax(np.vstack(sp), 0)
             W[f'sw_{w}_vhit'] = sp[3]
+        S = pd.concat([S, pd.DataFrame(W, index=S.index)], axis=1)
+    if CFG.get('flight2d'):   # whole flight to the next hit in the image (by eye: push vs lift, net vs lift are told apart by the apex 15-30 frames on), and the receiver's run
+        W = {}
+        for L in (16, 20, 25, 30):
+            for c in ('sy', 'vis'): W[f'fl_{c}+{L}'] = np.where(S.dt_next.values < 0, at(c, S.i + L), np.where(L <= S.dt_next.values, at(c, S.i + L), np.nan))
+            W[f'fl_dsy+{L}'] = W[f'fl_sy+{L}'] - S['sy+0'].values
+        sy, vis = F.sy.values, F.vis.values; mn = np.full(len(S), np.nan); tmn = mn.copy(); fv = mn.copy(); spanx = mn.copy()
+        for k, (i0, dn) in enumerate(zip(S.i.values, S.dt_next.values)):
+            i1 = min(len(F), i0 + (int(dn) if dn > 0 else 40)); v = vis[i0:i1] > 0
+            if v.sum() >= 2:
+                yy = sy[i0:i1][v]; mn[k] = yy.min() - sy[i0]; tmn[k] = np.argmin(np.where(v, sy[i0:i1], 9)) / max(1, i1 - i0); fv[k] = v.mean()
+                xx = F.sx.values[i0:i1][v]; spanx[k] = xx[-1] - xx[0]
+        W['fl_minsy'] = mn; W['fl_tmin'] = tmn; W['fl_visfrac'] = fv; W['fl_dx'] = spanx
+        for L in (10, 20):
+            W[f'fl_rcvdy+{L}'] = np.where(S.near == 1, at('f_feety', S.i + L), at('n_feety', S.i + L)) - S.rcv_feety.values
+            W[f'fl_rcvdx+{L}'] = np.where(S.near == 1, at('f_feetx', S.i + L), at('n_feetx', S.i + L)) - S.rcv_feetx.values
+        W['fl_rcvdx_next'] = S.next_rcv_feetx.values - S.rcv_feetx.values; W['fl_rcvdy_next'] = S.next_rcv_feety.values - S.rcv_feety.values
         S = pd.concat([S, pd.DataFrame(W, index=S.index)], axis=1)
     if CFG.get('f3d') or CFG.get('land3d'):   # 3D flight features (physics fit hit -> next hit), plus the previous flight's
         import flight3d
