@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse', 'rally3d', 'camfit'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
