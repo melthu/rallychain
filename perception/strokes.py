@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -74,6 +74,17 @@ def stroke_feats(F, S):
     S['next_rcv_feetx'], S['next_rcv_feety'] = land_x, land_y
     for c in ['dt_next', 'hit_feetx', 'hit_feety', 'rcv_feetx', 'rcv_feety', 'hit_wup', 'next_rcv_feetx', 'next_rcv_feety', 'speed+2']:
         S[f'prev_{c}'] = S.groupby('seg')[c].shift(1)
+    if CFG.get('swing'):   # the hitter's body-relative arm/shoulder/hip joints from 8 frames before to 4 after the hit, and wrist speed
+        J = ['nose', 'ls', 'rs', 'le', 're', 'lw', 'rw', 'lh', 'rh']; W = {}
+        for L in (-8, -6, -4, -2, 0, 2, 4):
+            for jn in J:
+                for ax in 'xy':
+                    W[f'sw_{jn}{ax}{L:+d}'] = np.where(S.near == 1, at(f'n_j{jn}{ax}', S.i + L), at(f'f_j{jn}{ax}', S.i + L))
+        for w in ('lw', 'rw'):
+            sp = [np.hypot(W[f'sw_{w}x{a:+d}'] - W[f'sw_{w}x{b:+d}'], W[f'sw_{w}y{a:+d}'] - W[f'sw_{w}y{b:+d}']) for a, b in ((-8, -6), (-6, -4), (-4, -2), (-2, 0), (0, 2), (2, 4))]
+            with np.errstate(all='ignore'): W[f'sw_{w}_vmax'] = np.nanmax(np.vstack(sp), 0)
+            W[f'sw_{w}_vhit'] = sp[3]
+        S = pd.concat([S, pd.DataFrame(W, index=S.index)], axis=1)
     if CFG.get('f3d') or CFG.get('land3d'):   # 3D flight features (physics fit hit -> next hit), plus the previous flight's
         import flight3d
         X = flight3d.feats(F.match.iat[0], F, S)

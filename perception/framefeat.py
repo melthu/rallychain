@@ -48,6 +48,8 @@ def load(match):
         F[f'{nm}_bd'] = np.hypot(F.sx - F[f'{nm}_cx'], F.sy - F[f'{nm}_cy']) / np.maximum(hgt, 1e-3)
         F[f'{nm}_relx'] = (F.sx - F[f'{nm}_cx']) / np.maximum(hgt, 1e-3); F[f'{nm}_rely'] = (F.sy - F[f'{nm}_cy']) / np.maximum(hgt, 1e-3)
         F[f'{nm}_vwd'] = g[f'{nm}_wd'].diff() if False else F.groupby('seg')[f'{nm}_wd'].diff()
+        for j, jn in [(0, 'nose'), (5, 'ls'), (6, 'rs'), (7, 'le'), (8, 're'), (9, 'lw'), (10, 'rw'), (11, 'lh'), (12, 'rh')]:   # body-relative joints (swing)
+            F[f'{nm}_j{jn}x'] = (k[:, j, 0] / IMG_W - F[f'{nm}_cx']) / np.maximum(hgt, 1e-3); F[f'{nm}_j{jn}y'] = (k[:, j, 1] / IMG_H - F[f'{nm}_cy']) / np.maximum(hgt, 1e-3)
     base = ['vis', 'sx', 'sy', 'vsx', 'vsy', 'asx', 'asy', 'speed', 'turn', 'n_wd', 'f_wd', 'n_bd', 'f_bd', 'n_rely', 'f_rely', 'n_relx', 'f_relx']
     g = F.groupby('seg')
     lagged = {f'{c}@{L}': g[c].shift(-L) for c in base for L in LAGS}
@@ -56,7 +58,7 @@ def load(match):
     return F
 
 def feature_cols(F):
-    return [c for c in F.columns if c not in ('src_frame', 'set', 'rally', 'seg', 'y', 'match')]
+    return [c for c in F.columns if c not in ('src_frame', 'set', 'rally', 'seg', 'y', 'match') and not (c[:3] in ('n_j', 'f_j'))]   # joints feed only the swing type features
 
 def gold_targets(F, gold_m, clk, halfw=1):
     """gold_m: gold strokes of this match (frame_num at label fps). clk = (ratio, offset) from clock()."""
