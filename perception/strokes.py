@@ -267,7 +267,11 @@ def run(split='A', seed=0, name='v0', matches=None):
                 z = np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < 0.85; P = P.copy(); P[z, 1:] = 0
             S = decode(F, P)
             if CFG.get('sameside') and len(S):   # singles: one side cannot hit twice in a row; of two same-side hits closer than sameside label frames keep the likelier
-                gv = CFG['sameside'] * clk(m)[0]
+                N = CFG['sameside']
+                if N == 'auto':   # 0.5th percentile of the gap between two same-side gold strokes (k, k+2) in this fold's training matches
+                    gt = gold[gold.match.isin(tr)].sort_values(['match', 'set', 'rally', 'frame_num'])
+                    N = float((gt.groupby(['match', 'set', 'rally']).frame_num.shift(-2) - gt.frame_num).dropna().quantile(0.005))
+                gv = N * clk(m)[0]
                 while True:
                     S = S.sort_values('src_frame').reset_index(drop=True); key = S.set.astype(str) + '_' + S.rally.astype(str)
                     pair = (key.values[1:] == key.values[:-1]) & (S.side.values[1:] == S.side.values[:-1]) & (np.diff(S.src_frame.values) <= gv)
