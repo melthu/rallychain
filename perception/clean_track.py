@@ -11,11 +11,14 @@ import sys, os, numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(__file__))
 import shuttle_labels as SL
 JUMP, MAX_EXC = 60, 5
+STEPS = ('offcam', 'excursion', 'isolated', 'oneway', 'after', 'refill')
+ONLY = None   # set of step names to apply (None = all), for one-step-at-a-time scoring
+def on(k): return ONLY is None or k in ONLY
 
 def clean(rb, scene, seg):
     n = len(rb); x = rb.X.values.astype(float); y = rb.Y.values.astype(float); v = rb.Visibility.values > 0
     main = np.r_[scene, np.zeros(max(0, n - len(scene)))][:n] >= SL.OFF_CORR; st = dict(frames=n, main=int(main.sum()), vis_raw=int(v.sum()))
-    st['off_camera_removed'] = int((v & ~main).sum()); v = v & main
+    st['off_camera_removed'] = int((v & ~main).sum()) if on('offcam') else 0; v = v & main if on('offcam') else v
     exc = np.zeros(n, bool)
     for L in range(1, MAX_EXC + 1):
         for i in np.where(v[1:n - L])[0] + 1:
@@ -23,11 +26,11 @@ def clean(rb, scene, seg):
             if np.hypot(x[i - 1] - x[i + L], y[i - 1] - y[i + L]) >= JUMP: continue
             t = np.arange(1, L + 1) / (L + 1); mx = x[i - 1] + t * (x[i + L] - x[i - 1]); my = y[i - 1] + t * (y[i + L] - y[i - 1])
             if np.hypot(x[i:i + L] - mx, y[i:i + L] - my).min() > JUMP: exc[i:i + L] = True
-    st['excursion_removed'] = int(exc.sum()); v &= ~exc
+    exc &= on('excursion'); st['excursion_removed'] = int(exc.sum()); v &= ~exc
     xp, yp = np.r_[np.nan, np.where(v, x, np.nan)[:-1]], np.r_[np.nan, np.where(v, y, np.nan)[:-1]]
     xn, yn = np.r_[np.where(v, x, np.nan)[1:], np.nan], np.r_[np.where(v, y, np.nan)[1:], np.nan]
     iso = v & ~(np.hypot(x - xp, y - yp) <= JUMP) & ~(np.hypot(x - xn, y - yn) <= JUMP) & (np.isfinite(xp) | np.isfinite(xn))
-    st['isolated_removed'] = int(iso.sum()); v &= ~iso
+    iso &= on('isolated'); st['isolated_removed'] = int(iso.sum()); v &= ~iso
     # 5 one-way jumps: a jump > JUMP px into a spot where the track then sits still (a sign, a light): drop until it moves on
     # 6 after landing (still for 15 frames, so the slow apex of a high lift does not count): once the rally's last flight has come to rest, nothing more is shuttle flight in this window
     def still(i, L=5, r=12): j = [k for k in range(i, min(n, i + L)) if v[k]]; return len(j) >= L - 1 and np.hypot(x[j] - x[j[0]], y[j] - y[j[0]]).max() < r
@@ -37,7 +40,7 @@ def clean(rb, scene, seg):
         if seg[a] == seg[b] and b - a <= 3 and np.hypot(x[b] - x[a], y[b] - y[a]) > JUMP * (b - a) and still(b, 5, 40):
             k = b
             while k < n and seg[k] == seg[b] and (not v[k] or np.hypot(x[k] - x[b], y[k] - y[b]) < 25): oneway[k] = v[k]; k += 1
-    st['oneway_removed'] = int(oneway.sum()); v &= ~oneway
+    oneway &= on('oneway'); st['oneway_removed'] = int(oneway.sum()); v &= ~oneway
     for sg in np.unique(seg):
         idx = np.where((seg == sg) & v)[0]
         if len(idx) < 10: continue
@@ -47,9 +50,9 @@ def clean(rb, scene, seg):
         last = runs[-1] + 9   # index into idx of the end of the last long flight run
         for q in range(last, len(idx) - 5):
             if still(idx[q], 15, 14): after[idx[q] + 6:] |= (seg[idx[q] + 6:] == sg) & v[idx[q] + 6:]; break
-    st['after_landing_removed'] = int(after.sum()); v &= ~after
+    after &= on('after'); st['after_landing_removed'] = int(after.sum()); v &= ~after
     xi, yi, m = SL.fill(np.where(v, x, np.nan), np.where(v, y, np.nan), v, np.where(main, seg, -1 - np.arange(n)))
-    m &= ~v & main; st['refilled'] = int(m.sum())
+    m &= ~v & main & on('refill'); st['refilled'] = int(m.sum())
     X = np.where(v, x, np.where(m, xi, 0)); Y = np.where(v, y, np.where(m, yi, 0)); V = (v | m).astype(int)
     st['vis_clean'] = int(V.sum())
     return pd.DataFrame({'Frame': rb.Frame.values, 'Visibility': V, 'X': np.round(X).astype(int), 'Y': np.round(Y).astype(int)}), st

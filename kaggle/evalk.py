@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': []}   # what really ran, written into every ledger line of this kernel
@@ -44,6 +44,7 @@ for d in dirs:
     STEPS['overlay'].append(m); print('overlay', m, sorted(os.listdir(d)), flush=True)
 if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) wherever a scene.npy (main-camera score) exists
     sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, clean_track
+    if CFG.get('clean_only'): assert set(CFG['clean_only']) <= set(clean_track.STEPS), CFG['clean_only']; clean_track.ONLY = set(CFG['clean_only'])
     for sc in glob.glob(f'{ROOT}/data/work/*/scene.npy'):
         d = os.path.dirname(sc); fm = pd.read_csv(f'{d}/framemap.csv'); rb = pd.read_csv(f'{d}/rallies_ball.csv')
         out, st = clean_track.clean(rb, np.load(sc), (fm.set.values * 1000 + fm.rally.values)[:len(rb)])
@@ -60,7 +61,7 @@ if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked fo
 ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
 L, same = [], []
 for r in ALL[n0:]:
-    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean'])}
+    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean']), 'clean_only': CFG.get('clean_only')}
     for b in ALL[:n0]:   # a run that scores exactly like an earlier different model probably changed nothing
         if b.get('kind') == 'run' and b.get('model') != r.get('model') and b.get('split') == r.get('split') and b.get('seed') == r.get('seed') \
                 and b.get('matches') == r.get('matches') and b.get('overall') == r.get('overall'):
