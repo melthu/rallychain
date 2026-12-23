@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -198,11 +198,18 @@ def run(split='A', seed=0, name='v0', matches=None):
             S = pd.DataFrame([dict(i=i, seg=F.seg.iat[i], src_frame=int(F.src_frame.iat[i]), set=x.set, rally=x.rally,
                                    side='far' if x.player_location_cy < 480 else 'near', type=x.shot) for i, x in gi if i is not None])
             TS.append(stroke_feats(F, S))
+            for d in CFG.get('type_jitter', ()):   # the same strokes moved d frames, like predicted hits that are off by d (same rally only)
+                J = S.copy(); J['i'] = np.clip(J.i + d, 0, len(F) - 1); J = J[F.seg.values[J.i] == J.seg.values]
+                J['src_frame'] = F.src_frame.values[J.i]; TS.append(stroke_feats(F, J))
         TS = pd.concat(TS); TS = TS[TS.type != 'unknown']; tc = type_cols(TS)  # 'unknown' is never a valid prediction
-        tclf = lgb.LGBMClassifier(n_estimators=400, learning_rate=0.05, num_leaves=31, subsample=0.8, subsample_freq=1,
+        tclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
                                   colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type)
         for m in te:
-            F = frames(m, gold); P = clf.predict_proba(F[cols]); S = decode(F, P)
+            F = frames(m, gold); P = clf.predict_proba(F[cols])
+            sc = f'{WORK}/{m}/scene.npy'
+            if CFG.get('hit_main') and os.path.exists(sc):   # no hits on close-ups/replays (seen by eye: serve hits fired on the opening close-up)
+                z = np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < 0.85; P = P.copy(); P[z, 1:] = 0
+            S = decode(F, P)
             if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
             S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
             H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
