@@ -75,7 +75,9 @@ for j in CFG.get('jobs', []):
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode: raise SystemExit(f'job failed: {j}')
 if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) next to the stroke predictions
     os.makedirs(f'{W}/f3d', exist_ok=True); nf = 0
-    for p in glob.glob(f'{ROOT}/data/work/*/flight3d_cache.pkl'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}.pkl'); nf += 1
+    for d in glob.glob(f'{ROOT}/data/work/*/'):
+        p = [q for q in (f'{d}/flight3d_cache_camfit.pkl', f'{d}/flight3d_cache.pkl') if os.path.exists(q)]
+        if p: shutil.copy(p[0], f'{W}/f3d/{os.path.basename(d.rstrip("/"))}.pkl'); nf += 1
     for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}_clock.txt')   # the label-time offset each match used
     print('saved 3D fits', nf, flush=True)
 if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clockfix}; preds and 3D fits from this run or an attached run's output
@@ -85,11 +87,11 @@ if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clo
         shutil.copytree(src[0], pd_, dirs_exist_ok=True)
         for p in glob.glob('/kaggle/input/**/f3d/*.pkl', recursive=True):
             m = os.path.basename(p)[:-4]
-            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache.pkl')
+            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache' + ('_camfit' if CFG.get('camfit') else '') + '.pkl')
         for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):   # the run's clock (fine.txt is made during a run, not stored in work.tar for every match)
             m = os.path.basename(p)[:-10]
             if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
-    sys.path.insert(0, f'{ROOT}/perception'); import export_xhat
+    sys.path.insert(0, f'{ROOT}/perception'); import export_xhat, camera; camera.FIT = bool(CFG.get('camfit'))
     os.makedirs(f'{W}/export', exist_ok=True)
     print('export', export_xhat.export(X['model'], X['split'], X.get('seed', 0), out=f"{W}/export/xhat_{X['model'].replace('@', '_')}_{X['split']}{X.get('seed', 0)}.csv",
                                        f3d=True, clockfix=X.get('clockfix', False)), flush=True)
@@ -109,3 +111,12 @@ open(f'{W}/ledger_new.jsonl', 'w').write('\n'.join(L) + '\n')
 if os.path.isdir(f'{ROOT}/data/pred'): shutil.copytree(f'{ROOT}/data/pred', f'{W}/pred', dirs_exist_ok=True)
 print('total min', round((time.time() - t0) / 60, 1), flush=True)
 if same: raise SystemExit(f'IDENTICAL to an earlier model (nothing changed?): {same}')
+
+if CFG.get('rally3d'):   # 3D rally for every match from an attached run's predictions: {model, split, seed, camfit}
+    X = CFG['rally3d']; src = glob.glob(f"/kaggle/input/**/pred/{X['model']}/{X['split']}{X.get('seed', 0)}/", recursive=True)[0]
+    for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):
+        m = os.path.basename(p)[:-10]
+        if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
+    sys.path.insert(0, f'{ROOT}/perception'); import camera, framefeat, rally3d_all
+    camera.FIT = bool(X.get('camfit')); framefeat.CLOCKFIX = True
+    rally3d_all.main(src, f'{W}/r3d', procs=os.cpu_count()); print('rally3d done', flush=True)

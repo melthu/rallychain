@@ -5,7 +5,7 @@ python perception/strokes.py --split A --seed 0 [--name v0]"""
 import os, sys, json, argparse, numpy as np, pandas as pd, lightgbm as lgb
 from scipy.signal import find_peaks
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/perception', f'{ROOT}/video']
-import framefeat
+import framefeat, camera
 from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
@@ -21,7 +21,7 @@ def clk(m):
 _cache = {}
 def frames(m, gold):
     if m not in _cache:
-        framefeat.POSE_SCENE = CFG.get('pose_scene', False); framefeat.CLOCKFIX = CFG.get('clockfix', False); F = framefeat.load(m); g = gold[gold.match == m]; c = framefeat.clock(m, g, F)
+        framefeat.POSE_SCENE = CFG.get('pose_scene', False); framefeat.CLOCKFIX = CFG.get('clockfix', False); camera.FIT = CFG.get('camfit', False); F = framefeat.load(m); g = gold[gold.match == m]; c = framefeat.clock(m, g, F)
         F = framefeat.gold_targets(F, g, c); F['match'] = m; _cache[m] = F
     return _cache[m]
 

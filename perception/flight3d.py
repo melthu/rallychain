@@ -98,7 +98,7 @@ def _feet_m(C, seg_idx, i, side):
 
 def feats(m, F, S):
     C = _context(m); cam, dt = C['cam'], C['dt']
-    cp = f'{framefeat.WORK}/{m}/flight3d_cache.pkl'
+    cp = f'{framefeat.WORK}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + '.pkl'
     cache = pickle.load(open(cp, 'rb')) if os.path.exists(cp) else {}
     sx, sy = F.sx.values * framefeat.IMG_W, F.sy.values * framefeat.IMG_H
     segs = F.seg.values; seg_index = {sg: idx for sg, idx in F.groupby('seg').indices.items()}
