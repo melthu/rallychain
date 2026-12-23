@@ -30,6 +30,7 @@ def export(model, split, seed=0, out=None, with_gold=False, f3d=False, clockfix=
             rows.append(dict(match=m, **p.iloc[j].to_dict(), hit_cx=a[0], hit_cy=a[1], player_location_cx=a[0],
                              player_location_cy=a[1], opponent_location_cx=b[0], opponent_location_cy=b[1], **(f3[j] if f3d else {})))
     D = pd.DataFrame(rows)
+    if f3d and nk[0] < 0.97 * nk[1]: raise SystemExit(f'3D fit keys found for only {nk[0]} of {nk[1]} strokes: clock or track differs from the run')
     if f3d: print('3D fit keys found', nk[0], 'of', nk[1], flush=True)
     if with_gold:   # for figures only: the matched gold stroke (+-3 frames, as evaluate.py), landing in the same court frame
         from rallychain.data import load_strokes

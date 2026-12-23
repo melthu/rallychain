@@ -47,6 +47,7 @@ if CFG.get('ball_csv'):   # replace every match's shuttle track with <match>_<su
     for p in glob.glob(f'/kaggle/input/**/*_{suf}.csv', recursive=True):
         m = os.path.basename(p)[:-len(suf) - 5]; dst = f'{ROOT}/data/work/{m}'
         if not os.path.isdir(dst): continue
+        if sum(1 for _ in open(p)) < 100: STEPS.setdefault('ball_csv_empty', []).append(m); continue   # tracker read no video frames: keep the stock track
         if CFG.get('ball_fuse'):   # fill WASB gaps with stock points that join smoothly, main camera only (perception/fuse_track.py)
             sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, fuse_track, shuttle_labels as SL
             sc = f'{dst}/scene.npy'; main = np.load(sc) >= SL.OFF_CORR if os.path.exists(sc) else None
@@ -55,8 +56,8 @@ if CFG.get('ball_csv'):   # replace every match's shuttle track with <match>_<su
         else: shutil.copy(p, f'{dst}/rallies_ball.csv')
         if os.path.exists(f'{dst}/flight3d_cache.pkl'): os.remove(f'{dst}/flight3d_cache.pkl')
         STEPS['ball_csv'].append(m)
-    print('ball_csv', suf, len(STEPS['ball_csv']), flush=True)
-    if len(STEPS['ball_csv']) < 69: raise SystemExit(f"ball_csv {suf}: only {len(STEPS['ball_csv'])} matches")
+    print('ball_csv', suf, len(STEPS['ball_csv']), 'empty, stock kept:', STEPS.get('ball_csv_empty'), flush=True)
+    if len(STEPS['ball_csv']) < 67: raise SystemExit(f"ball_csv {suf}: only {len(STEPS['ball_csv'])} matches")
 if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) wherever a scene.npy (main-camera score) exists
     sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, clean_track
     if CFG.get('clean_only'): assert set(CFG['clean_only']) <= set(clean_track.STEPS), CFG['clean_only']; clean_track.ONLY = set(CFG['clean_only'])
@@ -85,6 +86,9 @@ if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clo
         for p in glob.glob('/kaggle/input/**/f3d/*.pkl', recursive=True):
             m = os.path.basename(p)[:-4]
             if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache.pkl')
+        for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):   # the run's clock (fine.txt is made during a run, not stored in work.tar for every match)
+            m = os.path.basename(p)[:-10]
+            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
     sys.path.insert(0, f'{ROOT}/perception'); import export_xhat
     os.makedirs(f'{W}/export', exist_ok=True)
     print('export', export_xhat.export(X['model'], X['split'], X.get('seed', 0), out=f"{W}/export/xhat_{X['model'].replace('@', '_')}_{X['split']}{X.get('seed', 0)}.csv",
@@ -95,7 +99,7 @@ if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked fo
 ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
 L, same = [], []
 for r in ALL[n0:]:
-    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean']), 'clean_only': CFG.get('clean_only'), 'ball_csv': [CFG.get('ball_csv'), len(STEPS['ball_csv'])]}
+    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean']), 'clean_only': CFG.get('clean_only'), 'ball_csv': [CFG.get('ball_csv'), len(STEPS['ball_csv'])], 'ball_csv_empty': STEPS.get('ball_csv_empty')}
     for b in ALL[:n0]:   # a run that scores exactly like an earlier different model probably changed nothing
         if b.get('kind') == 'run' and b.get('model') != r.get('model') and b.get('split') == r.get('split') and b.get('seed') == r.get('seed') \
                 and b.get('matches') == r.get('matches') and b.get('overall') == r.get('overall'):
