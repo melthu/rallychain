@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(sameside=0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -266,6 +266,13 @@ def run(split='A', seed=0, name='v0', matches=None):
             if CFG.get('hit_main') and os.path.exists(sc):   # no hits on close-ups/replays (seen by eye: serve hits fired on the opening close-up)
                 z = np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < 0.85; P = P.copy(); P[z, 1:] = 0
             S = decode(F, P)
+            if CFG.get('sameside') and len(S):   # singles: one side cannot hit twice in a row; of two same-side hits closer than sameside label frames keep the likelier
+                gv = CFG['sameside'] * clk(m)[0]
+                while True:
+                    S = S.sort_values('src_frame').reset_index(drop=True); key = S.set.astype(str) + '_' + S.rally.astype(str)
+                    pair = (key.values[1:] == key.values[:-1]) & (S.side.values[1:] == S.side.values[:-1]) & (np.diff(S.src_frame.values) <= gv)
+                    if not pair.any(): break
+                    j = int(np.flatnonzero(pair)[0]); S = S.drop(index=j if S.p.iat[j] < S.p.iat[j + 1] else j + 1)
             if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
             S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
             if CFG.get('pl_stage'):   # strokes the type model calls push or lift get re-decided by the contact-blind push v lift model
