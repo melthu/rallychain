@@ -70,6 +70,7 @@ for j in CFG.get('jobs', []):
 if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) next to the stroke predictions
     os.makedirs(f'{W}/f3d', exist_ok=True); nf = 0
     for p in glob.glob(f'{ROOT}/data/work/*/flight3d_cache.pkl'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}.pkl'); nf += 1
+    for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}_clock.txt')   # the label-time offset each match used
     print('saved 3D fits', nf, flush=True)
 if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked for but ran on no match')
 ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
