@@ -1,0 +1,49 @@
+num,id,A,B,label_is,gold,pred,helper,batch,match,set,rally,gframe
+1,01,push,lift,A,push,lift,pred_right,1,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,1,34,45348
+2,05,push,lift,A,push,lift,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,2,17,77967
+3,10,lift,push,B,push,lift,pred_right,1,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,2,17,71747
+4,12,net,cross net,A,net,cross net,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,2,21,83981
+5,13,half smash,drop,B,drop,half smash,pred_right,1,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,2,3,41305
+6,19,push,lift,A,push,lift,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,2,16,75811
+7,25,passive drop,drop,A,passive drop,drop,pred_right,1,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,3,15074
+8,26,lift,push,B,push,lift,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,2,8,66585
+9,27,drop,passive drop,A,drop,passive drop,pred_right,1,wangzhiyihebingjiaoindonesiaopen2022semifinals,1,34,43279
+10,29,passive drop,drop,A,passive drop,drop,pred_right,1,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,12,61797
+11,30,net,cross net,A,net,cross net,pred_right,1,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,3,22,89674
+12,31,push,lift,A,push,lift,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,3,6,116208
+13,32,passive drop,drop,A,passive drop,drop,pred_right,1,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,14,64583
+14,34,drop,back-court drive,B,back-court drive,drop,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,2,16,75963
+15,35,push,lift,A,push,lift,pred_right,1,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,15,26199
+16,38,push,lift,A,push,lift,pred_right,1,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,9,59240
+17,39,short return,defensive return drive,B,defensive return drive,short return,pred_right,1,busananongbamrungphansupanidakatethongindiaopen2022finals,1,13,24138
+18,45,cross net,net,B,net,cross net,pred_right,1,choutienchenandersantonsenfuzhouopen2019semifinals,1,31,37853
+19,46,lift,long return,B,long return,lift,pred_right,1,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,13,23179
+20,00,defensive return drive,long return,A,defensive return drive,long return,both_plausible,1,busananongbamrungphansupanidakatethongindiaopen2022finals,1,3,13944
+21,02,half smash,drop,B,drop,half smash,both_plausible,1,choutienchenandersantonsenfuzhouopen2019semifinals,1,22,29816
+22,03,back-court drive,smash,A,back-court drive,smash,both_plausible,1,choutienchenandersantonsenfuzhouopen2019semifinals,1,24,31909
+23,15,net,lift,B,lift,net,cant_tell,1,busananongbamrungphansupanidakatethongindiaopen2022finals,1,26,38865
+24,16,lift,net,A,lift,net,cant_tell,1,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,2,21,76164
+25,40,short return,defensive return drive,A,short return,defensive return drive,neither,1,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,1,27,28304
+26,41,drop,half smash,A,drop,half smash,both_plausible,1,busananongbamrungphansupanidakatethongindiaopen2022finals,3,14,125055
+27,44,back-court drive,drop,A,back-court drive,drop,cant_tell,1,busananongbamrungphansupanidakatethongindiaopen2022finals,2,29,94045
+28,47,short return,drop,B,drop,short return,cant_tell,1,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,32,44333
+29,04,lift,push,A,lift,push,gold_right,2,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,2,12,76127
+30,06,half smash,clear,B,clear,half smash,gold_right,2,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,2,2,66870
+31,07,short return,short service,B,short service,short return,gold_right,2,wangzhiyihebingjiaoindonesiaopen2022semifinals,1,10,17250
+32,08,cross net,net,A,cross net,net,gold_right,2,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,12,61716
+33,09,lift,push,B,push,lift,gold_right,2,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,19,71850
+34,11,half smash,drop,A,half smash,drop,gold_right,2,busananongbamrungphansupanidakatethongindiaopen2022finals,2,4,63664
+35,14,cross net,net,A,cross net,net,gold_right,2,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,12,61816
+36,17,net,short return,A,net,short return,gold_right,2,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,2,19,56284
+37,18,push,lift,B,lift,push,gold_right,2,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,2,33,65265
+38,20,lift,push,A,lift,push,gold_right,2,choutienchenandersantonsenfuzhouopen2019semifinals,1,17,24663
+39,21,smash,net kill,A,smash,net kill,gold_right,2,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,2,1,56855
+40,22,cross net,net,B,net,cross net,gold_right,2,busananongbamrungphansupanidakatethongindiaopen2022finals,3,5,115039
+41,23,passive drop,drop,A,passive drop,drop,gold_right,2,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,17,67665
+42,24,drop,passive drop,A,drop,passive drop,gold_right,2,busananongbamrungphansupanidakatethongindiaopen2022finals,2,17,78004
+43,28,lift,long service,B,long service,lift,gold_right,2,busananongbamrungphansupanidakatethongindiaopen2022finals,3,10,120989
+44,33,lift,long service,B,long service,lift,gold_right,2,busananongbamrungphansupanidakatethongindiaopen2022finals,1,31,42087
+45,36,long service,lift,A,long service,lift,gold_right,2,busananongbamrungphansupanidakatethongindiaopen2022finals,3,15,125663
+46,37,push,lift,B,lift,push,gold_right,2,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,2,8,72750
+47,42,passive drop,drop,B,drop,passive drop,gold_right,2,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,1,6,11467
+48,43,half smash,drop,B,drop,half smash,gold_right,2,choutienchenandersantonsenfuzhouopen2019semifinals,2,25,70227
