@@ -1,0 +1,29 @@
+num,id,match,set,rally,gframe,gold,pred,mel_raw,mel_pick,agrees18,agrees15
+1,1,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,1,34,45348,push,lift,push,push,label,label
+2,5,busananongbamrungphansupanidakatethongindiaopen2022finals,2,17,77967,push,lift,push,push,label,label
+3,10,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,2,17,71747,push,lift,push,push,label,label
+4,12,busananongbamrungphansupanidakatethongindiaopen2022finals,2,21,83981,net,cross net,cross net,cross net,model,both
+5,13,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,2,3,41305,drop,half smash,back court drive or half smash,back-court drive / half smash,model,model
+6,19,busananongbamrungphansupanidakatethongindiaopen2022finals,2,16,75811,push,lift,push,push,label,label
+7,25,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,3,15074,passive drop,drop,drop,drop,model,both
+8,26,busananongbamrungphansupanidakatethongindiaopen2022finals,2,8,66585,push,lift,push,push,label,label
+9,27,wangzhiyihebingjiaoindonesiaopen2022semifinals,1,34,43279,drop,passive drop,passive,passive drop,model,both
+10,29,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,12,61797,passive drop,drop,drop,drop,model,both
+11,30,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,3,22,89674,net,cross net,cross net,cross net,model,both
+12,31,busananongbamrungphansupanidakatethongindiaopen2022finals,3,6,116208,push,lift,push,push,label,label
+13,32,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,14,64583,passive drop,drop,drop,drop,model,both
+14,34,busananongbamrungphansupanidakatethongindiaopen2022finals,2,16,75963,back-court drive,drop,drop,drop,model,model
+15,35,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,15,26199,push,lift,lift,lift,model,model
+16,38,wangzhiyihebingjiaoindonesiaopen2022semifinals,2,9,59240,push,lift,push,push,label,label
+17,39,busananongbamrungphansupanidakatethongindiaopen2022finals,1,13,24138,defensive return drive,short return,return drive,defensive return drive,label,label
+18,45,choutienchenandersantonsenfuzhouopen2019semifinals,1,31,37853,net,cross net,cross net,cross net,model,both
+19,46,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,13,23179,long return,lift,long return,long return,label,label
+20,0,busananongbamrungphansupanidakatethongindiaopen2022finals,1,3,13944,defensive return drive,long return,long reutnr,long return,model,model
+21,2,choutienchenandersantonsenfuzhouopen2019semifinals,1,22,29816,drop,half smash,drop/half smash,drop / half smash,both,both
+22,3,choutienchenandersantonsenfuzhouopen2019semifinals,1,24,31909,back-court drive,smash,bak court drive,back-court drive,label,label
+23,15,busananongbamrungphansupanidakatethongindiaopen2022finals,1,26,38865,lift,net,attempted lift,lift,label,label
+24,16,pusarlavsindhupornpaweechochuwonghsbcbwfworldtourfinals2020quarterfinals,2,21,76164,lift,net,lift,lift,label,label
+25,40,ngkalongangusjonatanchristiemalaysiamasters2020quarterfinals,1,27,28304,short return,defensive return drive,return drive,defensive return drive,model,model
+26,41,busananongbamrungphansupanidakatethongindiaopen2022finals,3,14,125055,drop,half smash,drop,drop,label,label
+27,44,busananongbamrungphansupanidakatethongindiaopen2022finals,2,29,94045,back-court drive,drop,passive drop,passive drop,neither,model
+28,47,lakshyasenlohkeanyewyonexsunriseindiaopen2022finals,1,32,44333,drop,short return,drop,drop,label,label
