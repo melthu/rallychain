@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
@@ -72,6 +72,20 @@ if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) nex
     for p in glob.glob(f'{ROOT}/data/work/*/flight3d_cache.pkl'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}.pkl'); nf += 1
     for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}_clock.txt')   # the label-time offset each match used
     print('saved 3D fits', nf, flush=True)
+if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clockfix}; preds and 3D fits from this run or an attached run's output
+    X = CFG['export']; pd_ = f"{ROOT}/data/pred/{X['model']}/{X['split']}{X.get('seed', 0)}"
+    if not glob.glob(f'{pd_}/*.csv'):
+        src = [d for d in glob.glob(f"/kaggle/input/**/pred/{X['model']}/{X['split']}{X.get('seed', 0)}/", recursive=True)]
+        shutil.copytree(src[0], pd_, dirs_exist_ok=True)
+        for p in glob.glob('/kaggle/input/**/f3d/*.pkl', recursive=True):
+            m = os.path.basename(p)[:-4]
+            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache.pkl')
+    sys.path.insert(0, f'{ROOT}/perception'); import export_xhat
+    os.makedirs(f'{W}/export', exist_ok=True)
+    print('export', export_xhat.export(X['model'], X['split'], X.get('seed', 0), out=f"{W}/export/xhat_{X['model'].replace('@', '_')}_{X['split']}{X.get('seed', 0)}.csv",
+                                       f3d=True, clockfix=X.get('clockfix', False)), flush=True)
+    for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/export/clock_{os.path.basename(os.path.dirname(p))}.txt')
+    shutil.copy(f'{ROOT}/splits/clockfix.csv', f'{W}/export/clockfix.csv')
 if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked for but ran on no match')
 ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
 L, same = [], []
