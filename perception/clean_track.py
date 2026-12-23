@@ -1,5 +1,6 @@
 """Automatic shuttle-track cleanup (no labels): main-camera filter, jump-and-return removal, short-gap refill.
 clean(rb, scene, seg) -> (clean DataFrame Frame,Visibility,X,Y, stats). Steps, in order:
+  0 phantom: the exact same pixel in >= PHANTOM_N frames of the match (TrackNet outputs a fixed point when it sees no shuttle) -> removed
   1 off-camera: frames whose thumbnail correlates < OFF_CORR with the match's main-camera view (shuttle_labels.scene)
     -> no shuttle (close-ups, replays, alternate angles, overlays)
   2 excursions: runs of 1..MAX_EXC visible frames that sit > JUMP px from the line joining the points before and after,
@@ -11,13 +12,17 @@ import sys, os, numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(__file__))
 import shuttle_labels as SL
 JUMP, MAX_EXC = 60, 5
-STEPS = ('offcam', 'excursion', 'isolated', 'oneway', 'after', 'refill')
+PHANTOM_N = 15   # the same exact pixel output in >= this many frames of a match is TrackNet's no-shuttle phantom (checked by eye)
+STEPS = ('phantom', 'offcam', 'excursion', 'isolated', 'oneway', 'after', 'refill')
 ONLY = None   # set of step names to apply (None = all), for one-step-at-a-time scoring
 def on(k): return ONLY is None or k in ONLY
 
 def clean(rb, scene, seg):
     n = len(rb); x = rb.X.values.astype(float); y = rb.Y.values.astype(float); v = rb.Visibility.values > 0
     main = np.r_[scene, np.zeros(max(0, n - len(scene)))][:n] >= SL.OFF_CORR; st = dict(frames=n, main=int(main.sum()), vis_raw=int(v.sum()))
+    if on('phantom'):
+        key = pd.Series(np.round(x).astype(int) * 10000 + np.round(y).astype(int)); cnt = key[v].value_counts()
+        ph = v & (key.map(cnt).fillna(0).values >= PHANTOM_N); st['phantom_removed'] = int(ph.sum()); v = v & ~ph
     st['off_camera_removed'] = int((v & ~main).sum()) if on('offcam') else 0; v = v & main if on('offcam') else v
     exc = np.zeros(n, bool)
     for L in range(1, MAX_EXC + 1):
