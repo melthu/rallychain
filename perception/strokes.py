@@ -97,9 +97,14 @@ def stroke_feats(F, S):
                 yy = sy[i0:i1][v]; mn[k] = yy.min() - sy[i0]; tmn[k] = np.argmin(np.where(v, sy[i0:i1], 9)) / max(1, i1 - i0); fv[k] = v.mean()
                 xx = F.sx.values[i0:i1][v]; spanx[k] = xx[-1] - xx[0]
         W['fl_minsy'] = mn; W['fl_tmin'] = tmn; W['fl_visfrac'] = fv; W['fl_dx'] = spanx
+        cut = lambda L, v: np.where((S.dt_next.values > 0) & (L > S.dt_next.values), np.nan, v)   # nothing after the next hit (next shot predicts it)
+        for L in (2, 4, 6, 8, 12):
+            for c in ('sx', 'sy', 'vis', 'dsy', 'dsx'): S[f'{c}+{L}'] = cut(L, S[f'{c}+{L}'].values)
+        S['speed+2'] = cut(2, S['speed+2'].values)
         for L in (10, 20):
             W[f'fl_rcvdy+{L}'] = np.where(S.near == 1, at('f_feety', S.i + L), at('n_feety', S.i + L)) - S.rcv_feety.values
             W[f'fl_rcvdx+{L}'] = np.where(S.near == 1, at('f_feetx', S.i + L), at('n_feetx', S.i + L)) - S.rcv_feetx.values
+            W[f'fl_rcvdy+{L}'] = cut(L, W[f'fl_rcvdy+{L}']); W[f'fl_rcvdx+{L}'] = cut(L, W[f'fl_rcvdx+{L}'])
         W['fl_rcvdx_next'] = S.next_rcv_feetx.values - S.rcv_feetx.values; W['fl_rcvdy_next'] = S.next_rcv_feety.values - S.rcv_feety.values
         S = pd.concat([S, pd.DataFrame(W, index=S.index)], axis=1)
     if CFG.get('f3d') or CFG.get('land3d'):   # 3D flight features (physics fit hit -> next hit), plus the previous flight's
