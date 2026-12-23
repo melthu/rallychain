@@ -43,8 +43,13 @@ def clean(rb, scene, seg):
     vi = np.where(v)[0]
     for a, b in zip(vi[:-1], vi[1:]):
         if seg[a] == seg[b] and b - a <= 3 and np.hypot(x[b] - x[a], y[b] - y[a]) > JUMP * (b - a) and still(b, 5, 40):
-            k = b
-            while k < n and seg[k] == seg[b] and (not v[k] or np.hypot(x[k] - x[b], y[k] - y[b]) < 25): oneway[k] = v[k]; k += 1
+            k = b; run = []
+            while k < n and seg[k] == seg[b] and (not v[k] or np.hypot(x[k] - x[b], y[k] - y[b]) < 25): run.append(k); k += 1
+            # a fixed spot (sign, light) is left by another jump; a real shuttle (held for the serve, lying, slow apex) moves off smoothly
+            j = [q for q in run if v[q]]; nx = [q for q in range(k, min(n, k + 3)) if v[q] and seg[q] == seg[b]]
+            smooth = bool(j) and len(nx) >= 2 and np.hypot(x[nx[0]] - x[j[-1]], y[nx[0]] - y[j[-1]]) <= JUMP * (nx[0] - j[-1]) \
+                and np.hypot(x[nx[1]] - x[nx[0]], y[nx[1]] - y[nx[0]]) <= JUMP * (nx[1] - nx[0])
+            if not smooth: oneway[run] = v[run]
     oneway &= on('oneway'); st['oneway_removed'] = int(oneway.sum()); v &= ~oneway
     for sg in np.unique(seg):
         idx = np.where((seg == sg) & v)[0]
