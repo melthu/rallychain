@@ -18,7 +18,7 @@ def export(model, split, seed=0, out=None, with_gold=False, f3d=False, clockfix=
         k = [idx.get(int(round(fr * r + o))) for fr in p.frame]
         hs = (p.side == 'far').astype(int).values
         if f3d:   # same keys as flight3d.feats: (hit index, next hit index in the same rally, side, next side)
-            cp = f'{ROOT}/data/work/{m}/flight3d_cache.pkl'; cache = pickle.load(open(cp, 'rb')) if os.path.exists(cp) else {}
+            import camera; cp = f'{ROOT}/data/work/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + '.pkl'; cache = pickle.load(open(cp, 'rb')) if os.path.exists(cp) else {}
             seg = [F.seg.iat[kk] if kk is not None else None for kk in k]; f3 = []
             for j in range(len(p)):
                 nx = j + 1 < len(p) and seg[j + 1] == seg[j] and seg[j] is not None

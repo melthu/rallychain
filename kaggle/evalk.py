@@ -80,6 +80,7 @@ if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) nex
         if p: shutil.copy(p[0], f'{W}/f3d/{os.path.basename(d.rstrip("/"))}.pkl'); nf += 1
     for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}_clock.txt')   # the label-time offset each match used
     print('saved 3D fits', nf, flush=True)
+if os.path.isdir(f'{ROOT}/data/pred'): shutil.copytree(f'{ROOT}/data/pred', f'{W}/pred', dirs_exist_ok=True)   # before export, so a failed export keeps the preds
 if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clockfix}; preds and 3D fits from this run or an attached run's output
     X = CFG['export']; pd_ = f"{ROOT}/data/pred/{X['model']}/{X['split']}{X.get('seed', 0)}"
     if not glob.glob(f'{pd_}/*.csv'):
