@@ -6,10 +6,10 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
-STEPS = {'overlay': [], 'clean': []}   # what really ran, written into every ledger line of this kernel
+STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
 subprocess.run('pip install -q parse lightgbm 2>&1 | tail -1', shell=True)
 W = '/kaggle/working'; ROOT = '/tmp/rallychain'
 tarfile.open(glob.glob('/kaggle/input/**/rallychain_code.tgz', recursive=True)[0]).extractall('/tmp')
@@ -42,6 +42,16 @@ for d in dirs:
     if os.path.exists(f'{dst}/flight3d_cache.pkl') and os.path.exists(f'{d}/rallies_ball.csv'): os.remove(f'{dst}/flight3d_cache.pkl')
     if os.path.exists(f'{dst}/pose.npz') and os.path.exists(f'{dst}/rallies_ball.csv'): open(f'{dst}/features.done', 'w').write('ok')
     STEPS['overlay'].append(m); print('overlay', m, sorted(os.listdir(d)), flush=True)
+if CFG.get('ball_csv'):   # replace every match's shuttle track with <match>_<suffix>.csv from an attached kernel output (e.g. WASB)
+    suf = CFG['ball_csv']
+    for p in glob.glob(f'/kaggle/input/**/*_{suf}.csv', recursive=True):
+        m = os.path.basename(p)[:-len(suf) - 5]; dst = f'{ROOT}/data/work/{m}'
+        if not os.path.isdir(dst): continue
+        shutil.copy(p, f'{dst}/rallies_ball.csv')
+        if os.path.exists(f'{dst}/flight3d_cache.pkl'): os.remove(f'{dst}/flight3d_cache.pkl')
+        STEPS['ball_csv'].append(m)
+    print('ball_csv', suf, len(STEPS['ball_csv']), flush=True)
+    if len(STEPS['ball_csv']) < 69: raise SystemExit(f"ball_csv {suf}: only {len(STEPS['ball_csv'])} matches")
 if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) wherever a scene.npy (main-camera score) exists
     sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, clean_track
     if CFG.get('clean_only'): assert set(CFG['clean_only']) <= set(clean_track.STEPS), CFG['clean_only']; clean_track.ONLY = set(CFG['clean_only'])
@@ -61,7 +71,7 @@ if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked fo
 ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
 L, same = [], []
 for r in ALL[n0:]:
-    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean']), 'clean_only': CFG.get('clean_only')}
+    r['steps'] = {'overlay_matches': len(STEPS['overlay']), 'clean_matches': len(STEPS['clean']), 'clean_only': CFG.get('clean_only'), 'ball_csv': [CFG.get('ball_csv'), len(STEPS['ball_csv'])]}
     for b in ALL[:n0]:   # a run that scores exactly like an earlier different model probably changed nothing
         if b.get('kind') == 'run' and b.get('model') != r.get('model') and b.get('split') == r.get('split') and b.get('seed') == r.get('seed') \
                 and b.get('matches') == r.get('matches') and b.get('overall') == r.get('overall'):
