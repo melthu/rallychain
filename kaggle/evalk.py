@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
@@ -47,7 +47,12 @@ if CFG.get('ball_csv'):   # replace every match's shuttle track with <match>_<su
     for p in glob.glob(f'/kaggle/input/**/*_{suf}.csv', recursive=True):
         m = os.path.basename(p)[:-len(suf) - 5]; dst = f'{ROOT}/data/work/{m}'
         if not os.path.isdir(dst): continue
-        shutil.copy(p, f'{dst}/rallies_ball.csv')
+        if CFG.get('ball_fuse'):   # fill WASB gaps with stock points that join smoothly, main camera only (perception/fuse_track.py)
+            sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, fuse_track, shuttle_labels as SL
+            sc = f'{dst}/scene.npy'; main = np.load(sc) >= SL.OFF_CORR if os.path.exists(sc) else None
+            fu, nf = fuse_track.fuse(pd.read_csv(p), pd.read_csv(f'{dst}/rallies_ball.csv'), main); fu.to_csv(f'{dst}/rallies_ball.csv', index=False)
+            print('fuse', m, nf, 'main' if main is not None else 'no scene', flush=True)
+        else: shutil.copy(p, f'{dst}/rallies_ball.csv')
         if os.path.exists(f'{dst}/flight3d_cache.pkl'): os.remove(f'{dst}/flight3d_cache.pkl')
         STEPS['ball_csv'].append(m)
     print('ball_csv', suf, len(STEPS['ball_csv']), flush=True)
