@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(sameside=0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -276,7 +276,10 @@ def run(split='A', seed=0, name='v0', matches=None):
                     S = S.sort_values('src_frame').reset_index(drop=True); key = S.set.astype(str) + '_' + S.rally.astype(str)
                     pair = (key.values[1:] == key.values[:-1]) & (S.side.values[1:] == S.side.values[:-1]) & (np.diff(S.src_frame.values) <= gv)
                     if not pair.any(): break
-                    j = int(np.flatnonzero(pair)[0]); S = S.drop(index=j if S.p.iat[j] < S.p.iat[j + 1] else j + 1)
+                    j = int(np.flatnonzero(pair)[0]); lo = j if S.p.iat[j] < S.p.iat[j + 1] else j + 1
+                    if CFG.get('sameside_flip') and min(S.p.iat[j], S.p.iat[j + 1]) >= CFG['sameside_flip']:
+                        S.loc[lo, 'side'] = {'near': 'far', 'far': 'near'}[S.side.iat[lo]]   # both look like real hits: the side call is the likelier mistake
+                    else: S = S.drop(index=lo)
             if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
             S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
             if CFG.get('pl_stage'):   # strokes the type model calls push or lift get re-decided by the contact-blind push v lift model
