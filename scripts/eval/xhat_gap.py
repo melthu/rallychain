@@ -2,8 +2,14 @@
 input records over the same x̂ matches, folds and label targets (rallychain/xhat_gap.py).
 
     python scripts/eval/xhat_gap.py --xhat v0_52 --splits A B --seeds 0 1 2
+    python scripts/eval/xhat_gap.py --xhat cfx_69 --file A=/path/xhat_A0.csv --arms labels labels_vf xhat xhat3d \
+        --subset results/xhat/xhat_v0_52_A0.csv --splits A --seeds 0
 
-x̂ file per split: results/xhat/xhat_<xhat>_<split>0.csv (out-of-fold for that split's folds).
+x̂ file per split: results/xhat/xhat_<xhat>_<split>0.csv unless --file gives one (out-of-fold for that split's folds).
+--subset: also score on the matches of this x̂ file only (fair comparison with an earlier, smaller run).
+--label-shift: CSV match,delta; adds delta to label frame_num of those matches before matching (use only if the
+x̂ frame column is the corrected label clock rather than the raw label clock).
+Arm xhat3d = xhat + 3D flight features (f3_*) of the two strokes before the target (rallychain/xhat_gap.f3_lags).
 Each (arm, split, seed) is logged to results/ledger.jsonl as goal g1, model lgbm_fe5_tuned@<arm>_<xhat>.
 Landing: two L1 LightGBM regressors (court x, y) on the same features; error in metres to the label point.
 """
@@ -28,7 +34,7 @@ from rallychain.eval.scorers import check_gates, score_g1  # noqa: E402
 from rallychain.lgbm_fe import build_fe  # noqa: E402
 from rallychain.lgbm_features import PARAMS, REG  # noqa: E402
 from rallychain.splits import N_FOLDS, assert_no_canary, assert_no_test  # noqa: E402
-from rallychain.xhat_gap import blank_video_missing, label_table, land_err_m, xhat_features  # noqa: E402
+from rallychain.xhat_gap import blank_video_missing, f3_lags, label_table, land_err_m, xhat_features  # noqa: E402
 
 BLOCKS, N_LAGS = ("frame", "rally", "memory", "memory2", "tempo"), 2  # = lgbm_fe5_tuned
 CLF = {**PARAMS, **REG, "learning_rate": 0.015, "feature_fraction": 0.6, "lambda_l2": 10.0}
@@ -38,6 +44,10 @@ REGR = {**{k: v for k, v in CLF.items() if k not in ("objective", "num_class")},
 
 def build(t):
     return build_fe(t, BLOCKS, "contact", N_LAGS)
+
+
+def build3d(t):
+    return pd.concat([build(t), f3_lags(t, N_LAGS)], axis=1)
 
 
 def fix_cats(X, names):
@@ -77,11 +87,21 @@ def main():
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--arms", nargs="+", default=["labels", "labels_vf", "xhat"])
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--file", nargs="*", default=[], help="SPLIT=path of the x̂ CSV")
+    ap.add_argument("--subset", default=None, help="x̂ CSV whose matches form a second scored subset")
+    ap.add_argument("--label-shift", default=None)
     a = ap.parse_args()
+    files = dict(f.split("=", 1) for f in a.file)
+    sub = set(pd.read_csv(a.subset, usecols=["match"]).match) if a.subset else None
+    shift = (pd.read_csv(a.label_shift).set_index("match").delta.to_dict() if a.label_shift else None)
     summary = []
     for split in a.splits:
-        x = pd.read_csv(f"results/xhat/xhat_{a.xhat}_{split}0.csv")
-        lab = label_table(split, x.match.unique())
+        x = pd.read_csv(files.get(split, f"results/xhat/xhat_{a.xhat}_{split}0.csv"))
+        lab = label_table(split, x.match.unique(), shift)
+        dropped = sorted(set(x.match) - set(lab.match))
+        if dropped:
+            print(f"{split}: {len(dropped)} x̂ matches are not tuning matches, dropped: {dropped}", flush=True)
+            x = x[x.match.isin(set(lab.match))]
         assert_no_test(lab.match); assert_no_canary(lab.match)
         tgt = lab[lab.is_target]
         names = sorted(set(lab.hitter) | set(lab.opponent))
@@ -94,8 +114,13 @@ def main():
                 X = build(lab).loc[tgt.index]
             elif arm == "labels_vf":
                 X = build(blank_video_missing(lab)).loc[tgt.index]
-            else:
+            elif arm == "xhat":
                 X, stats = xhat_features(lab, x, build)
+            elif arm == "xhat3d":
+                assert any(c.startswith("f3_") for c in x.columns), "x̂ file has no f3_* columns"
+                X, stats = xhat_features(lab, x, build3d)
+            else:
+                raise ValueError(arm)
             X = fix_cats(X, names)
             print(f"{split} {arm}: features {X.shape} ({time.time() - t0:.0f}s) {stats}", flush=True)
             for seed in a.seeds:
@@ -112,10 +137,17 @@ def main():
                 np.savez_compressed(oof, P=P, y=y[order], fold=fo, land_err_m=err, idx=tgt.index.to_numpy()[order])
                 rec = ledger.append("run", goal="g1", model=model, split=split, seed=seed, overall=s["overall"],
                                     per_fold=s["per_fold"], gates=check_gates("g1", s["overall"]), complexity=1.45,
-                                    oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()),
+                                    oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()), xhat_file=files.get(split, ""),
                                     note=f"video gap: input={arm}, x̂={a.xhat} (out-of-fold), targets = label type+landing "
                                          f"of every label stroke >=2 in these matches; landing = L1 LightGBM point. {json.dumps(stats)}")
                 o = s["overall"]
+                if sub:
+                    ms = np.isin(matches[order], list(sub))
+                    ss = score_g1(P[ms], y[order][ms], fo[ms], err[ms])["overall"]
+                    ledger.append("note", goal="g1", model=model, split=split, seed=seed, parent=rec["id"],
+                                  subset=os.path.basename(a.subset), n_matches=int(len(set(matches[order][ms]))), overall=ss)
+                    summary.append(dict(split=split, arm=arm + "@subset", seed=seed,
+                                        **{k: v for k, v in ss.items() if isinstance(v, float)}))
                 print(f"-> {rec['id']} {split} {arm} s{seed} " + " ".join(f"{k} {v:.4f}" for k, v in o.items()
                                                                           if isinstance(v, float)), flush=True)
                 summary.append(dict(split=split, arm=arm, seed=seed, **{k: v for k, v in o.items() if isinstance(v, float)}))
