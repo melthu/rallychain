@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -133,8 +133,16 @@ def net_feats(S):
         a, b, c = a - k * v * a * dt, b - (physics.G + k * v * b) * dt, c - k * v * c * dt; d, z = dn, zn
         if done.all(): break
     need = np.degrees(np.arctan2(1.55 - z0, np.maximum(-d0, 0.3)))
+    if CFG.get('f3net') == 'height': return pd.DataFrame({'f3_netz': netz}, index=S.index)   # flight height only (mel: not the contact point)
     return pd.DataFrame({'f3_netz': netz, 'f3_netmargin': netz - 1.55, 'f3_rise': S.f3_apex.values - z0, 'f3_elev_need': need,
                          'f3_elev_excess': S.f3_elev.values - need}, index=S.index)
+
+PL_CONTACT = ('f3_z0', 'prev_f3_z0', 'f3_rise', 'f3_elev_need', 'f3_elev_excess', 'hit_wup', 'hit_rely', 'hit_relx', 'n_h', 'f_h', 'n_lwup', 'n_rwup',
+              'f_lwup', 'f_rwup', 'sx+0', 'sy+0', 'dsx+0', 'dsy+0', 'vis+0')
+def pl_cols(tc):
+    """Push v lift second stage: every type feature except those that describe the contact (its height, the hitter's arm and
+    pose at the hit, the shuttle pixel at the hit). mel: push v lift is about how high the shot goes, not where it is taken."""
+    return [c for c in tc if c not in PL_CONTACT and not c.startswith('sw_')]
 
 TYPE_COLS = None
 def type_cols(S):
@@ -248,6 +256,10 @@ def run(split='A', seed=0, name='v0', matches=None):
         TS = pd.concat(TS); TS = TS[TS.type != 'unknown']; tc = type_cols(TS)  # 'unknown' is never a valid prediction
         tclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
                                   colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type, sample_weight=TS.type.map(lambda t: CFG.get('type_w', {}).get(t, 1.0)).values)
+        if CFG.get('pl_stage'):
+            plc = pl_cols(tc); PL = TS[TS.type.isin(['push', 'lift'])]
+            plclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
+                                       colsample_bytree=0.7, random_state=seed, verbose=-1).fit(PL[plc], PL.type)
         for m in te:
             F = frames(m, gold); P = clf.predict_proba(F[cols])
             sc = f'{WORK}/{m}/scene.npy'
@@ -256,6 +268,9 @@ def run(split='A', seed=0, name='v0', matches=None):
             S = decode(F, P)
             if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
             S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
+            if CFG.get('pl_stage'):   # strokes the type model calls push or lift get re-decided by the contact-blind push v lift model
+                q = S.type.isin(['push', 'lift']).values
+                if q.any(): S.loc[q, 'type'] = plclf.predict(S.loc[q, plc])
             H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
             if CFG.get('land3d'):   # landing = 3D shuttle position at the receiver's hit (fit end), or floor point for the last stroke
                 import camera
