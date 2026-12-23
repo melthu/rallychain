@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
