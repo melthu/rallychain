@@ -153,7 +153,7 @@ def main():
                 summary.append(dict(split=split, arm=arm, seed=seed, **{k: v for k, v in o.items() if isinstance(v, float)}))
     S = pd.DataFrame(summary)
     os.makedirs("results/xhat_gap", exist_ok=True)
-    S.to_csv(f"results/xhat_gap/{a.xhat}_{''.join(a.splits)}_s{''.join(map(str, a.seeds))}.csv", index=False)
+    S.to_csv(f"results/xhat_gap/{a.xhat}_{''.join(a.splits)}_s{''.join(map(str, a.seeds))}_{'-'.join(a.arms)}.csv", index=False)
     print(S.groupby(["split", "arm"]).mean(numeric_only=True).round(4).to_string())
 
 

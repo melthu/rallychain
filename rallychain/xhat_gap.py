@@ -42,14 +42,14 @@ def label_table(split: str, matches, label_shift: dict | None = None) -> pd.Data
     return d
 
 
-F3 = ["f3_speed", "f3_z0", "f3_apex", "f3_elev", "f3_endz", "f3_vdepth", "f3_vlat", "f3_dur", "f3_rms"]
+F3_PREFIX = "f3_"  # every 3D flight column of the x̂ export (perception/flight3d.py COLS)
 
 
 def f3_lags(t: pd.DataFrame, n_lags: int = 2) -> pd.DataFrame:
     """3D flight features of the strokes BEFORE the target (lag 1 = the incoming flight, whose end
     height is the target's contact height). Never the target's own flight: its fit sees the outgoing
     trajectory, which would leak the target's type."""
-    cols = [c for c in F3 if c in t]
+    cols = [c for c in t.columns if c.startswith(F3_PREFIX)]
     X = pd.DataFrame(index=t.index)
     sh = t.groupby("rally_id", sort=False)[cols]
     for k in range(1, n_lags + 1):
@@ -78,8 +78,8 @@ def _xhat_rows(x: pd.DataFrame, lab: pd.DataFrame) -> pd.DataFrame:
         r[f"{p}_cx"], r[f"{p}_cy"] = x[f"{p}_cx"].to_numpy(), x[f"{p}_cy"].to_numpy()
     for c in VIDEO_MISSING:
         r[c] = np.nan
-    for c in F3:
-        if c in x:
+    for c in x.columns:
+        if c.startswith(F3_PREFIX):
             r[c] = x[c].to_numpy(float)
     r["rally_id"] = r.match + "_" + r.set.astype(str) + "_" + r.rally.astype(str)
     return r
