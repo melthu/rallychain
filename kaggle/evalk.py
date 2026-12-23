@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
@@ -67,6 +67,10 @@ for j in CFG.get('jobs', []):
     if j.get('decide'): cmd += ['--decide', j['decide']]
     env = dict(os.environ, HC_SPLITS=','.join(j.get('splits', ['A', 'B'])), HC_SEEDS=','.join(map(str, j.get('seeds', [0, 1, 2]))))
     if subprocess.run(cmd, cwd=ROOT, env=env).returncode: raise SystemExit(f'job failed: {j}')
+if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) next to the stroke predictions
+    os.makedirs(f'{W}/f3d', exist_ok=True); nf = 0
+    for p in glob.glob(f'{ROOT}/data/work/*/flight3d_cache.pkl'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}.pkl'); nf += 1
+    print('saved 3D fits', nf, flush=True)
 if CFG.get('clean') and not STEPS['clean']: raise SystemExit('clean was asked for but ran on no match')
 ALL = [json.loads(x) for x in open(f'{ROOT}/results/ledger.jsonl').read().splitlines()]
 L, same = [], []
