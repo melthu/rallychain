@@ -11,6 +11,8 @@ def _interp(v, ok, max_gap=8):
     s = pd.Series(np.where(ok, v, np.nan)); return s.interpolate(limit=max_gap, limit_area='inside').values
 
 POSE_SCENE = False   # set by strokes.CFG['pose_scene']
+CLOCKFIX = False     # set by strokes.CFG['clockfix']
+ROOT_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def load(match):
     W = f'{WORK}/{match}'
@@ -76,4 +78,7 @@ def clock(match, gold_m=None, F=None):
         import align
         d, s = align.fine(F.turn.values, list(F.src_frame.values), list((gold_m.frame_num * ratio).round().astype(int) + off))
         open(fp, 'w').write(f'{d} {s:.3f}')
-    return ratio, off + int(open(fp).read().split()[0])
+    fix = 0
+    if CLOCKFIX and os.path.exists(f'{ROOT_}/splits/clockfix.csv'):   # label-clock corrections found from predicted hits vs gold times
+        cf = pd.read_csv(f'{ROOT_}/splits/clockfix.csv'); fix = int(cf.delta[cf.match == match].sum())
+    return ratio, off + int(open(fp).read().split()[0]) + fix
