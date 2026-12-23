@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -85,6 +85,12 @@ def stroke_feats(F, S):
             with np.errstate(all='ignore'): W[f'sw_{w}_vmax'] = np.nanmax(np.vstack(sp), 0)
             W[f'sw_{w}_vhit'] = sp[3]
         S = pd.concat([S, pd.DataFrame(W, index=S.index)], axis=1)
+    cut = lambda L, v: np.where((S.dt_next.values > 0) & (L > S.dt_next.values), np.nan, v)   # nothing after the next hit (next shot predicts it)
+    if CFG.get('cut_next') or CFG.get('flight2d'):
+        for L in (2, 4, 6, 8, 12):
+            for c in ('sx', 'sy', 'vis', 'dsy', 'dsx'): S[f'{c}+{L}'] = cut(L, S[f'{c}+{L}'].values)
+        S['speed+2'] = cut(2, S['speed+2'].values)
+        for c in [c for c in S.columns if c.startswith('sw_') and c[-2:] in ('+2', '+4')]: S[c] = cut(int(c[-1]), S[c].values)
     if CFG.get('flight2d'):   # whole flight to the next hit in the image (by eye: push vs lift, net vs lift are told apart by the apex 15-30 frames on), and the receiver's run
         W = {}
         for L in (16, 20, 25, 30):
@@ -97,10 +103,6 @@ def stroke_feats(F, S):
                 yy = sy[i0:i1][v]; mn[k] = yy.min() - sy[i0]; tmn[k] = np.argmin(np.where(v, sy[i0:i1], 9)) / max(1, i1 - i0); fv[k] = v.mean()
                 xx = F.sx.values[i0:i1][v]; spanx[k] = xx[-1] - xx[0]
         W['fl_minsy'] = mn; W['fl_tmin'] = tmn; W['fl_visfrac'] = fv; W['fl_dx'] = spanx
-        cut = lambda L, v: np.where((S.dt_next.values > 0) & (L > S.dt_next.values), np.nan, v)   # nothing after the next hit (next shot predicts it)
-        for L in (2, 4, 6, 8, 12):
-            for c in ('sx', 'sy', 'vis', 'dsy', 'dsx'): S[f'{c}+{L}'] = cut(L, S[f'{c}+{L}'].values)
-        S['speed+2'] = cut(2, S['speed+2'].values)
         for L in (10, 20):
             W[f'fl_rcvdy+{L}'] = np.where(S.near == 1, at('f_feety', S.i + L), at('n_feety', S.i + L)) - S.rcv_feety.values
             W[f'fl_rcvdx+{L}'] = np.where(S.near == 1, at('f_feetx', S.i + L), at('n_feetx', S.i + L)) - S.rcv_feetx.values
