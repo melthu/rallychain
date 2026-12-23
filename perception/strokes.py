@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -114,7 +114,27 @@ def stroke_feats(F, S):
         X = flight3d.feats(F.match.iat[0], F, S)
         for c in X.columns: S[c] = X[c].values
         for c in ['f3_speed', 'f3_elev', 'f3_land_dnet', 'f3_z0', 'f3_apex']: S[f'prev_{c}'] = S.groupby('seg')[c].shift(1)
+        if CFG.get('f3net'): S = pd.concat([S, net_feats(S)], axis=1)
     return S
+
+def net_feats(S):
+    """Height of the fitted arc where it crosses the net, its margin over the net, the rise from contact to peak, and the
+    minimum launch elevation that would clear the net from this contact point (the fitted launch re-simulated in the
+    depth/height plane with the same drag model)."""
+    import physics
+    n = len(S); z0 = S.f3_z0.values; d0 = -S.f3_hit_dnet.values; vd = S.f3_vdepth.values; vl = S.f3_vlat.values
+    sp = S.f3_speed.values; el = np.radians(S.f3_elev.values); vz = sp * np.sin(el)
+    k = physics.G / physics.VT ** 2; dt = 1 / 120; d, z, a, b, c = d0.copy(), z0.copy(), vd.copy(), vz.copy(), vl.copy()
+    netz = np.full(n, np.nan); done = ~np.isfinite(d0 + z0 + vd + vz) | (d0 >= 0)
+    for _ in range(360):
+        v = np.sqrt(a * a + b * b + c * c); dn = d + a * dt; zn = z + b * dt
+        cross = ~done & (d < 0) & (dn >= 0)
+        netz[cross] = (z + (zn - z) * (-d / np.maximum(dn - d, 1e-9)))[cross]; done |= cross | (zn < 0)
+        a, b, c = a - k * v * a * dt, b - (physics.G + k * v * b) * dt, c - k * v * c * dt; d, z = dn, zn
+        if done.all(): break
+    need = np.degrees(np.arctan2(1.55 - z0, np.maximum(-d0, 0.3)))
+    return pd.DataFrame({'f3_netz': netz, 'f3_netmargin': netz - 1.55, 'f3_rise': S.f3_apex.values - z0, 'f3_elev_need': need,
+                         'f3_elev_excess': S.f3_elev.values - need}, index=S.index)
 
 TYPE_COLS = None
 def type_cols(S):
@@ -227,7 +247,7 @@ def run(split='A', seed=0, name='v0', matches=None):
                 J['src_frame'] = F.src_frame.values[J.i]; TS.append(stroke_feats(F, J))
         TS = pd.concat(TS); TS = TS[TS.type != 'unknown']; tc = type_cols(TS)  # 'unknown' is never a valid prediction
         tclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
-                                  colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type)
+                                  colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type, sample_weight=TS.type.map(lambda t: CFG.get('type_w', {}).get(t, 1.0)).values)
         for m in te:
             F = frames(m, gold); P = clf.predict_proba(F[cols])
             sc = f'{WORK}/{m}/scene.npy'
