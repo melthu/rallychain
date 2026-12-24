@@ -77,7 +77,7 @@ def fix_cats(X, names):
     X = X.copy()
     for c in ("hitter", "opponent"):
         X[c] = pd.Categorical(X[c].astype(object), categories=names)
-    for c in [f"y_lag{k}" for k in range(1, N_LAGS + 1)]:
+    for c in [c for c in X if c.startswith("y_lag")]:
         X[c] = pd.Categorical(pd.to_numeric(X[c].astype(object)), categories=range(N_TYPES + 1))
     for c in X.columns:
         if c not in ("hitter", "opponent") and not c.startswith("y_lag"):

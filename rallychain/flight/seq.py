@@ -95,7 +95,11 @@ def hits_table(x: pd.DataFrame) -> pd.DataFrame:
         x[f"{who}_u"] = s * (x[f"{c}_cx"] - 175.0) / U
         x[f"{who}_d"] = (1 if who == "me" else -1) * s * (x[f"{c}_cy"] - 480.0) / U
     F = x[FLIGHT].to_numpy(float)
-    x["usable"] = (np.isfinite(F).all(1) & (x.f3_rms.to_numpy() <= 30) & (x.f3_nvis.to_numpy() >= 5)
+    fit_ok = x.f3_rms.to_numpy() <= 30
+    if "f3_med_px_toland" in x:   # rally-ending flights: the fit's frames after the shuttle is down don't count
+        last = x.groupby("rally_id").cumcount(ascending=False).to_numpy() == 0
+        fit_ok = np.where(last, x.f3_med_px_toland.to_numpy() <= 15, fit_ok)
+    x["usable"] = (np.isfinite(F).all(1) & fit_ok & (x.f3_nvis.to_numpy() >= 5)
                    & (np.abs(vd) < 109) & (np.abs(x.u) < 5) & (x.d > -1) & (x.d < 9))
     return x
 
