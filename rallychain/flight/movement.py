@@ -10,6 +10,7 @@ from the follow-through.
 from __future__ import annotations
 
 import os
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -33,7 +34,8 @@ def movement(x: pd.DataFrame, folder: str, cut: float = 0.0):
         for s in ("near", "far"):
             q = d[[f"{s}_{j}_{c}" for j in JOINTS for c in "uvc"]].to_numpy(float)[o].reshape(len(d), -1, 3)
             uv = np.where(q[..., 2:] >= CONF, q[..., :2], np.nan)
-            with np.errstate(all="ignore"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)   # frames where a player is not seen
                 torso = np.linalg.norm(np.nanmean(q[:, 1:3, :2], 1) - np.nanmean(q[:, 7:9, :2], 1), axis=1)
             sc[s] = np.nanmedian(torso) / 0.3           # body height in px: one scale per side and match
             foot = q[:, 11:13, :2].mean(1, keepdims=True)

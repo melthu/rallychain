@@ -10,6 +10,7 @@ x̂ file per split: results/xhat/xhat_<xhat>_<split>0.csv unless --file gives on
 --label-shift: CSV match,delta; adds delta to label frame_num of those matches before matching (use only if the
 x̂ frame column is the corrected label clock rather than the raw label clock).
 Arm xhat3d = xhat + 3D flight features (f3_*) of the two strokes before the target (rallychain/xhat_gap.f3_lags).
+Arm xhat3dpose = xhat3d + both players' feet and pose in the half second before the hit (--move-dir, --move-cut).
 Each (arm, split, seed) is logged to results/ledger.jsonl as goal g1, model lgbm_fe5_tuned@<arm>_<xhat>.
 Landing: two L1 LightGBM regressors (court x, y) on the same features; error in metres to the label point.
 """
@@ -48,6 +49,15 @@ def build(t):
 
 def build3d(t):
     return pd.concat([build(t), f3_lags(t, N_LAGS)], axis=1)
+
+
+def pose_columns(lab, x, index, folder, cut):
+    """Feet and pose in the last half second before the matched hit (rallychain/flight/movement.py)."""
+    from rallychain.flight.movement import movement
+    from rallychain.flight.seq import build as build_seq
+    D = build_seq(lab, x); M = np.concatenate(movement(D["x"], folder, cut), 1); hit = D["q"].hit.to_numpy()
+    M = np.where((hit >= 0)[:, None], M[np.maximum(hit, 0)], np.nan)
+    return pd.DataFrame(M, index=D["q"].lab_idx.to_numpy(), columns=[f"mv{i}" for i in range(M.shape[1])]).reindex(index)
 
 
 def fix_cats(X, names):
@@ -89,6 +99,7 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--file", nargs="*", default=[], help="SPLIT=path of the x̂ CSV")
     ap.add_argument("--subset", default=None, help="x̂ CSV whose matches form a second scored subset")
+    ap.add_argument("--move-dir"); ap.add_argument("--move-cut", type=float, default=0.1, help="arm xhat3dpose: see flight/movement.py")
     ap.add_argument("--label-shift", default=None)
     a = ap.parse_args()
     files = dict(f.split("=", 1) for f in a.file)
@@ -119,6 +130,9 @@ def main():
             elif arm == "xhat3d":
                 assert any(c.startswith("f3_") for c in x.columns), "x̂ file has no f3_* columns"
                 X, stats = xhat_features(lab, x, build3d)
+            elif arm == "xhat3dpose":
+                X, stats = xhat_features(lab, x, build3d)
+                X = pd.concat([X, pose_columns(lab, x, X.index, a.move_dir, a.move_cut)], axis=1)
             else:
                 raise ValueError(arm)
             X = fix_cats(X, names)
