@@ -41,6 +41,10 @@ def calibrate_closed(H, w=1280, h=720):
 def project(cam, P):
     P = np.atleast_2d(P); x = (cam['K'] @ (cam['R'] @ P.T + cam['t'][:, None])).T; return x[:, :2] / x[:, 2:3]
 
+def floor_at(cam, uv, z=0.0):
+    """Court point (x, y metres) under the pixel's ray where it reaches height z (e.g. an ankle ~8 cm above the floor)."""
+    C = cam['C']; d = ray(cam, uv); s = (z - C[2]) / d[2]; return (C + s * d)[:2]
+
 def ray(cam, uv):
     """Unit ray direction in world for pixel uv, from camera centre C."""
     d = cam['R'].T @ np.linalg.inv(cam['K']) @ np.array([uv[0], uv[1], 1.0]); return d / np.linalg.norm(d)

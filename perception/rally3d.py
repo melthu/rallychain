@@ -13,6 +13,8 @@ LAST_V2 = True   # rally's last shot: physics.fit_last (stops in the net or on t
 MB3D = None   # dir of MotionBERT 3D joints (<match>_mb3d.npz): contact prior from the racket-side wrist
 FEW = 0   # last flight with fewer tracked points than this: stop at the last tracked point instead of extrapolating
 BRIDGE = 0   # last flight: keep the track across gaps up to this many frames (the shuttle often reappears near its landing)
+ANKLE_Z = 0.0   # >0 (or a (near, far) pair): the front-ankle point is cast to this height with the camera instead of mapped onto the floor by H
+ANKLE_PX = None   # (near, far): move the ankle pixel down by this share of the player's box height before mapping (pose keypoints sit above the sole, more on the small far player)
 FRONT_FOOT = True   # contact plane through the hitter's front ankle (closest to the net) instead of the feet midpoint
 JOINT = True   # refit the rally jointly with shared contacts (physics.fit_joint)   # last flight: cut the track where the shuttle stops moving   # CHAIN: next flight starts at this flight's fitted end (shared contact point)
 
@@ -28,7 +30,7 @@ def mb_contact(cam, J, J2, uv, feet_xy, hscale):
     C = cam['C']; r = camera.ray(cam, uv); return C + max(0.0, (c - C) @ r) * r
 def build(match, S, rallies=None, pose_stride=1):
     W = f'{framefeat.WORK}/{match}'; H = np.load(f'{W}/H.npy'); cam = camera.calibrate(H)
-    F = framefeat.load(match); Pz = np.load(f'{W}/pose.npz'); kp, feet = Pz['kp'], Pz['feet']
+    F = framefeat.load(match); Pz = np.load(f'{W}/pose.npz'); kp, feet = Pz['kp'], Pz['feet']; PBOX = Pz['box']
     fps = float(open(f'{W}/fps.txt').read().split()[0]); dt = 1 / fps
     sx, sy, vis = F.sx.values * framefeat.IMG_W, F.sy.values * framefeat.IMG_H, F.vis.values > 0
     raw = pd.read_csv(f'{W}/rallies_ball.csv').set_index('Frame').reindex(range(len(F)))
@@ -54,7 +56,12 @@ def build(match, S, rallies=None, pose_stride=1):
             if not FRONT_FOOT: return fm_
             a = kp[i, 0 if side == 'near' else 1, 15:17]
             if (a[:, 2] < 0.3).any(): return fm_
-            q = (H @ np.c_[a[:, :2], np.ones(2)].T).T; g = np.array(c2m(q[:, 0] / q[:, 2], q[:, 1] / q[:, 2])).T
+            az = ANKLE_Z if np.isscalar(ANKLE_Z) else ANKLE_Z[0 if side == 'near' else 1]
+            if ANKLE_PX is not None:
+                sl_ = 0 if side == 'near' else 1; bh = PBOX[i, sl_, 3] - PBOX[i, sl_, 1]
+                if np.isfinite(bh): a = a.copy(); a[:, 1] += ANKLE_PX[sl_] * bh
+            if az > 0: g = np.array([camera.floor_at(cam, a[j, :2], az) for j in range(2)])
+            else: q = (H @ np.c_[a[:, :2], np.ones(2)].T).T; g = np.array(c2m(q[:, 0] / q[:, 2], q[:, 1] / q[:, 2])).T
             j = np.argmin(np.abs(g[:, 1] - 6.7)); ok = np.linalg.norm(g[j] - fm_) < 1.5 and (g[j, 1] - 6.7) * (fm_[1] - 6.7) > 0 and abs(g[j, 1] - 6.7) > 0.3
             return g[j] if ok else fm_
         flights = []; prev_end = None; segs = []

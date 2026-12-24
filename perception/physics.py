@@ -63,6 +63,11 @@ def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0, fix_start
                 p0=sol.x[:3], v0=sol.x[3:], speed0=float(np.linalg.norm(sol.x[3:])))
 
 JOINT_BOX, JOINT_ZMIN, JOINT_WPRIOR, JOINT_SIDE = 1.5, 0.2, 10.0, 0.3   # contact box, floor, prior weight, own-side margin (adopted 2026-12-24)
+try: from scipy.optimize._numdiff import _compute_absolute_step, _adjust_scheme_to_bounds; FASTJAC = True
+except ImportError: FASTJAC = False
+# fit_joint: block-wise forward differences (a flight's unknowns move only its own and the previous flight's residuals); same steps as scipy's '2-point'
+def _fd_steps(x0, f0, lo, hi):
+    h = _compute_absolute_step(None, x0, f0, '2-point'); return _adjust_scheme_to_bounds(x0, h, 1, '1-sided', lo, hi)[0]
 NET_W = 100.0   # soft penalty (px-equivalent per metre) when a flight answered by the opponent crosses below the net
 def net_h(x): return 1.524 + 0.026 * min(1.0, abs(x - 3.05) / 3.05)   # contact box around the hitter-plane point, lowest contact, prior weight
 def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
@@ -74,20 +79,29 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
     K = len(segs); n = [len(s['uv']) for s in segs]
     x0 = np.concatenate([np.r_[s['p0'], s['v0']] for s in segs])
     def unpack(x): return x.reshape(K, 6)
-    def res(x):
-        X = unpack(x); r = []
-        for k, s in enumerate(segs):
-            P = simulate(X[k, :3], X[k, 3:], n[k], dt); q = camera.project(cam, P)
-            r.append(((q - s['uv'])[s['vis']]).ravel()); r.append(w_prior * (X[k, :3] - s['p_hit']))
-            if k + 1 < K and s.get('joins', True): r.append(w_join * (P[-1] - X[k + 1, :3]))
-            if s.get('end_target') is not None: r.append(w_join * (P[-1] - s['end_target']))   # joins a flight kept fixed
-            if NET_W and s.get('answered'):   # the opponent hit the next shot, so this flight cleared the net
-                y = P[:, 1]; c = np.where(np.diff(np.sign(y - 6.7)) != 0)[0]
-                if len(c):
-                    a, b = P[c[0]], P[c[0] + 1]; t = (6.7 - a[1]) / (b[1] - a[1]) if b[1] != a[1] else 0.0; q = a + t * (b - a)
-                    r.append(np.r_[NET_W * max(0.0, net_h(q[0]) - q[2])])
-                else: r.append(np.r_[0.0])
+    def block(X, k):   # residual pieces of flight k (reprojection, contact prior, join to the next contact, net)
+        s = segs[k]; P = simulate(X[k, :3], X[k, 3:], n[k], dt); q = camera.project(cam, P)
+        r = [((q - s['uv'])[s['vis']]).ravel(), w_prior * (X[k, :3] - s['p_hit'])]
+        if k + 1 < K and s.get('joins', True): r.append(w_join * (P[-1] - X[k + 1, :3]))
+        if s.get('end_target') is not None: r.append(w_join * (P[-1] - s['end_target']))   # joins a flight kept fixed
+        if NET_W and s.get('answered'):   # the opponent hit the next shot, so this flight cleared the net
+            y = P[:, 1]; c = np.where(np.diff(np.sign(y - 6.7)) != 0)[0]
+            if len(c):
+                a, b = P[c[0]], P[c[0] + 1]; t = (6.7 - a[1]) / (b[1] - a[1]) if b[1] != a[1] else 0.0; q = a + t * (b - a)
+                r.append(np.r_[NET_W * max(0.0, net_h(q[0]) - q[2])])
+            else: r.append(np.r_[0.0])
         return np.concatenate(r)
+    def res(x):
+        X = unpack(x); return np.concatenate([block(X, k) for k in range(K)])
+    def jac(x):   # the same forward differences scipy's '2-point' takes, but a step in flight k's unknowns only
+        X = unpack(x); B = [block(X, k) for k in range(K)]; f0 = np.concatenate(B)   # re-evaluates flights k-1 and k
+        off = np.cumsum([0] + [len(b) for b in B]); h = _fd_steps(x, f0, lo, hi); J = np.zeros((len(f0), len(x)))
+        for j in range(len(x)):
+            k = j // 6; x1 = x.copy(); x1[j] = x[j] + h[j]; dx = x1[j] - x[j]; X1 = unpack(x1)
+            for kk in (k - 1, k):
+                if kk >= 0: J[off[kk]:off[kk + 1], j] = (block(X1, kk) - B[kk]) / dx
+        return J
+    jopt = dict(jac=jac) if FASTJAC else {}
     lo = np.concatenate([np.r_[s['p_hit'][:2] - JOINT_BOX, JOINT_ZMIN, -110, -110, -110] for s in segs])
     hi = np.concatenate([np.r_[s['p_hit'][:2] + JOINT_BOX, 3.8, 110, 110, 110] for s in segs])
     if JOINT_SIDE:   # a contact stays on the hitter's side of the net
@@ -95,7 +109,7 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
             if s['p_hit'][1] > 6.7: lo[6 * k + 1] = max(lo[6 * k + 1], 6.7 + JOINT_SIDE)
             else: hi[6 * k + 1] = min(hi[6 * k + 1], 6.7 - JOINT_SIDE)
             if lo[6 * k + 1] >= hi[6 * k + 1]: lo[6 * k + 1], hi[6 * k + 1] = sorted((lo[6 * k + 1], hi[6 * k + 1]))[0] - 0.5, sorted((lo[6 * k + 1], hi[6 * k + 1]))[1] + 0.5
-    sol = least_squares(res, np.clip(x0, lo + 1e-6, hi - 1e-6), loss='soft_l1', f_scale=8.0, max_nfev=150, bounds=(lo, hi))
+    sol = least_squares(res, np.clip(x0, lo + 1e-6, hi - 1e-6), loss='soft_l1', f_scale=8.0, max_nfev=150, bounds=(lo, hi), **jopt)
     if NET_W:   # near-net hits: also start from the other reading (contact further back, launched steeper) and keep the cheaper fit
         x1 = x0.copy(); alt = False
         for k, s in enumerate(segs):
@@ -103,7 +117,7 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
                 o = 6 * k; away = np.sign(s['p_hit'][1] - 6.7); x1[o + 1] = s['p_hit'][1] + away * 0.8; x1[o + 2] = max(x1[o + 2], 0.6)
                 x1[o + 5] = abs(x1[o + 5]) + 4.0; alt = True
         if alt:
-            s2 = least_squares(res, np.clip(x1, lo + 1e-6, hi - 1e-6), loss='soft_l1', f_scale=8.0, max_nfev=150, bounds=(lo, hi))
+            s2 = least_squares(res, np.clip(x1, lo + 1e-6, hi - 1e-6), loss='soft_l1', f_scale=8.0, max_nfev=150, bounds=(lo, hi), **jopt)
             if s2.cost < sol.cost: sol = s2
     X = unpack(sol.x); return [simulate(X[k, :3], X[k, 3:], n[k], dt) for k in range(K)]
 
