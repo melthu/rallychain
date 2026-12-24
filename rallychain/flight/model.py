@@ -35,9 +35,11 @@ class Norm:
 
 
 class FlightNet(nn.Module):
-    def __init__(self, n_state, n_flight, k=8, d=96, layers=3, heads=4, drop=0.1, max_hits=80, early=False, move=0, direct=False, bins=0, sig_min=SIG_MIN):
+    def __init__(self, n_state, n_flight, k=8, d=96, layers=3, heads=4, drop=0.1, max_hits=80, early=False, type_first=False, move=0, direct=False, bins=0, sig_min=SIG_MIN):
         super().__init__()
-        self.early = early
+        self.early, self.type_first = early, type_first
+        if type_first:   # P(type) x P(flight | type)
+            self.te = nn.Embedding(N_TYPES, d)
         self.bins, self.sig_min = bins, sig_min
         self.k, self.direct, self.move = k, direct, move
         self.fs = nn.Sequential(nn.Linear(n_state, d), nn.GELU(), nn.Linear(d, d))
@@ -137,8 +139,19 @@ class FlightNet(nn.Module):
         e = torch.randn(N, n, 3, generator=gen) / chi.sqrt()[..., None]
         return mu[r, c] + (L[r, c] @ e[..., None])[..., 0]
 
+    def given(self, h, y):
+        """Rally vector told the shot type (type-first models)."""
+        return h + self.te(y) if self.type_first else h
+
     def sample(self, h, anchor, n, seed):
-        """(N, n, 6) sampled flights, standardised units."""
+        """(N, n, 6) sampled flights, standardised units. Type-first models draw a type per flight first."""
+        if self.type_first:
+            t = torch.multinomial(self.out_type(h).softmax(-1), n, True, generator=torch.Generator().manual_seed(seed))
+            return torch.cat([self._sample(self.given(h[i:i + 500].repeat_interleave(n, 0), t[i:i + 500].reshape(-1)),
+                                           anchor[i:i + 500].repeat_interleave(n, 0), 1, seed + i).reshape(-1, n, 6) for i in range(0, len(h), 500)])
+        return self._sample(h, anchor, n, seed)
+
+    def _sample(self, h, anchor, n, seed):
         gen, rng = torch.Generator().manual_seed(seed), np.random.default_rng(seed); out = []
         for i in range(0, len(h), 500):
             hb = h[i:i + 500]; c = self._draw(self.contact_mix(hb, anchor[i:i + 500]), n, gen, rng).reshape(-1, 3)

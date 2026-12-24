@@ -103,7 +103,7 @@ def fit_flight(D, seqs, tr, es, a, seed):
     bS = np.pad(ns(blank), ((0, 0), (0, S.shape[1] - 2 * len(STATE)))); bF = np.r_[nf(np.full((1, 6), np.nan))[0], 1].astype(np.float32)
     Y = torch.from_numpy(np.nan_to_num(np.clip(nf.z(D["F"]), -8, 8))[np.maximum(hit, 0)].astype(np.float32))
     y = torch.tensor(D["y"]); g = torch.from_numpy(good)
-    net = FlightNet(S.shape[1], F.shape[1], k=a.k, d=a.d, layers=a.layers, drop=a.drop, direct=a.direct, bins=a.bins, sig_min=a.sig, early=a.early)
+    net = FlightNet(S.shape[1], F.shape[1], k=a.k, d=a.d, layers=a.layers, drop=a.drop, direct=a.direct, bins=a.bins, sig_min=a.sig, early=a.early, type_first=a.type_first)
     if a.bins:
         net.set_bins(Y[torch.from_numpy(good & tr & ~es)][:, 3:])
     seq_m = np.array([D["match"][s[2][0]] for s in seqs])
@@ -116,7 +116,7 @@ def fit_flight(D, seqs, tr, es, a, seed):
         h = net.encode(BS, BF)[b, p]
         if a.direct:
             l = Fn.cross_entropy(net.out_type(h), y[t]); return l, l.detach(), len(t)
-        gt = g[t]; lc, ll = net.logp(h[gt], A[t][gt], Y[t][gt]) if gt.any() else (torch.zeros(1), torch.zeros(1))
+        gt = g[t]; lc, ll = net.logp(net.given(h[gt], y[t][gt]), A[t][gt], Y[t][gt]) if gt.any() else (torch.zeros(1), torch.zeros(1))
         o = net.lost(h.detach()); aux = Fn.binary_cross_entropy_with_logits(o[:, 0], (~gt).float())
         if (~gt).any():
             aux = aux + Fn.cross_entropy(o[~gt, 1:], y[t][~gt])
@@ -124,7 +124,7 @@ def fit_flight(D, seqs, tr, es, a, seed):
             aux = aux + a.name_w * Fn.cross_entropy(net.out_type(h), y[t])
         if a.probe:   # diagnostic: how much shot-name information the flight model's own vector carries
             aux = aux + Fn.cross_entropy(net.probe(h.detach()), y[t])
-        return -a.wc * lc.mean() - ll.mean() + aux, -ll.mean().detach(), int(gt.sum())
+        return -a.wc * lc.mean() - ll.mean() + aux, (-ll.mean() * (0.3 if a.type_first else 1) + (Fn.cross_entropy(net.out_type(h), y[t]) if a.type_first else 0)).detach(), int(gt.sum())
 
     best, state, bad = 1e9, None, 0; es_b = batches(ses, 4000)
     for ep in range(a.epochs):
@@ -147,19 +147,19 @@ def fit_flight(D, seqs, tr, es, a, seed):
     net.load_state_dict(state); net.eval()
 
     def predict(sq):
-        rows, mix, lost, lp, pr = [], [], [], [], []
+        rows, mix, lost, lp, pr, tp = [], [], [], [], [], []
         with torch.no_grad():
             for ids in batches(sq, 4000):
                 BS, BF, b, p, t = collate(sq, ids, S, F, bS, bF); h = net.encode(BS, BF)[b, p]; rows.append(t)
                 if a.direct:
                     mix.append(net.out_type(h).softmax(-1)); continue
-                mix.append(net.sample(h, A[t], a.samples, seed * 1000 + len(mix))); lost.append(net.lost(h)); pr.append(net.probe(h).log_softmax(-1)[torch.arange(len(t)), y[t]]); lp.append(sum(net.logp(h, A[t], Y[t])))
+                mix.append(net.sample(h, A[t], a.samples, seed * 1000 + len(mix))); lost.append(net.lost(h)); pr.append(net.probe(h).log_softmax(-1)[torch.arange(len(t)), y[t]]); lp.append(sum(net.logp(net.given(h, y[t]), A[t], Y[t]))); tp.append(net.out_type(h).softmax(-1))
         rows = np.concatenate(rows)
         if a.direct:
-            return rows, torch.cat(mix).numpy(), None, None
+            return rows, torch.cat(mix).numpy(), None, None, None
         if a.probe:
             print(f"   probe nll {-torch.cat(pr).mean():.4f}", flush=True)
-        return rows, torch.cat(mix).numpy(), torch.cat(lost), torch.cat(lp).numpy()
+        return rows, torch.cat(mix).numpy(), torch.cat(lost), torch.cat(lp).numpy(), torch.cat(tp).numpy()
     return predict, nf, ns, best, ep
 
 
@@ -215,6 +215,8 @@ def main():
     ap.add_argument("--early", action="store_true", help="true forecast --move-cut seconds before the hit: also drops the "
                     "flight still in the air, contact point, hit time and feet after the cutoff")
     ap.add_argument("--cut-file", help="with --early: scripts/eval/cut_refit.py output for the same cutoff")
+    ap.add_argument("--type-first", action="store_true", help="P(type) x P(flight | type); needs --name-w. Shot names come from the type head")
+    ap.add_argument("--head-avg", action="store_true", help="shot names = average of the named flights and the type head (needs --name-w)")
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--bins", type=int, default=24, help="launch as bins per number, one after the other, instead of a mixture")
     ap.add_argument("--sig", type=float, default=0.05, help="narrowest spread of a mixture component, in sd")
@@ -247,7 +249,7 @@ def main():
         t1 = time.time(); tr, te = fold != f, fold == f
         es = np.isin(D["match"], list(_inner_es(D["match"][tr], f))) & tr
         predict, nf, ns, best, ep = fit_flight(D, seqs, tr, es, a, a.seed)
-        rows, samp, lost, lp = predict([s for s, sf in zip(seqs, sfold) if sf == f])
+        rows, samp, lost, lp, head = predict([s for s, sf in zip(seqs, sfold) if sf == f])
         if a.direct:
             P[rows] = samp; print(f"fold {f}: nll {-np.log(P[rows, y[rows]]).mean():.4f} inner {best:.4f} ep {ep} ({time.time() - t1:.0f}s)", flush=True); continue
         Sq = ns(np.where((hit >= 0)[:, None], D["S"][np.maximum(hit, 0)], np.nan))
@@ -273,6 +275,13 @@ def main():
             R["name_nll"][rows[gr]] = Fn.cross_entropy(lt, torch.from_numpy(y[rows[gr]]), reduction="none").numpy()
         pl = torch.sigmoid(lost[:, 0]).numpy()[:, None]
         P[rows] = (1 - pl) * pt + pl * lost[:, 1:].softmax(-1).numpy()
+        nm = lambda Q: -np.log(np.maximum(Q[np.arange(N), y[rows]], 1e-12)).mean()  # noqa: E731
+        if a.name_w:
+            print(f"fold {f}: named flights {nm(P[rows]):.4f}, type head {nm(head):.4f}, average {nm((P[rows] + head) / 2):.4f}", flush=True)
+            if a.type_first:
+                P[rows] = head
+            elif a.head_avg:
+                P[rows] = (P[rows] + head) / 2
         R["p_lost"][rows] = pl[:, 0]; R["flight_nll"][rows[gr]] = -lp[gr] + np.log(nf.s).sum()
         R["land_err"][rows] = np.hypot(*(ld - D["land"][rows]).T)
         # against the real 3D flight: 20 samples each, median net height and floor point
@@ -305,7 +314,7 @@ def main():
                   oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()), xhat_file=os.path.basename(a.file),
                   extra={k: float(np.nanmean(v) if k in ("flight_nll", "name_nll", "p_lost") else np.nanmedian(v)) for k, v in R.items()} if not a.direct else {},
                   note="next 3D flight, sampled and named; input = 3D rally only (no shot types, players or scores). "
-                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "move", "move_cut", "early", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
+                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "move", "move_cut", "early", "type_first", "head_avg", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
 
 
 if __name__ == "__main__":
