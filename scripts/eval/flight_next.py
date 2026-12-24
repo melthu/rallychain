@@ -6,6 +6,7 @@ Same matches, folds and target strokes as scripts/eval/xhat_gap.py. Per fold: fi
 real flight), fit the naming model on real flights, sample --samples flights per target, name each, average. Every
 early stop uses inner matches of the training folds (rallychain.eval.models._inner_es). Writes OOF
 results/oof/eval/g1/<model>/<split>_s<seed>.npz (P, y, fold, land_err_m, idx as xhat_gap, plus flight diagnostics).
+The launch is predicted as bins (elevation, then speed, then direction); --bins 0 gives the mixture of --k flights.
 Arms: --direct trains the same transformer on shot names straight away (no flights in the output).
 """
 import argparse
@@ -91,6 +92,8 @@ def fit_flight(D, seqs, tr, es, a, seed):
         for j in range(1, a.lags + 1):
             ok = k - j >= D["start"]; lag.append(np.where(ok[:, None], F[np.maximum(k - j, 0)], 0))
         S = np.concatenate([S] + lag, 1).astype(np.float32)
+    if a.mem:
+        S = np.concatenate([S, Norm(D["mem"][trh])(D["mem"])], 1)
     blank = np.full((2, len(STATE)), np.nan); blank[:, 9] = [0, 1]
     bS = np.pad(ns(blank), ((0, 0), (0, S.shape[1] - 2 * len(STATE)))); bF = np.r_[nf(np.full((1, 6), np.nan))[0], 1].astype(np.float32)
     Y = torch.from_numpy(np.nan_to_num(np.clip(nf.z(D["F"]), -8, 8))[np.maximum(hit, 0)].astype(np.float32))
@@ -193,17 +196,19 @@ def main():
     ap.add_argument("--file", required=True); ap.add_argument("--tag", required=True)
     ap.add_argument("--split", default="A"); ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS)))
-    ap.add_argument("--samples", type=int, default=100); ap.add_argument("--k", type=int, default=8)
-    ap.add_argument("--d", type=int, default=96); ap.add_argument("--layers", type=int, default=3)
-    ap.add_argument("--drop", type=float, default=0.1); ap.add_argument("--lr", type=float, default=1.5e-3)
-    ap.add_argument("--batch", type=int, default=300, help="hits per batch"); ap.add_argument("--epochs", type=int, default=30)
+    ap.add_argument("--samples", type=int, default=100); ap.add_argument("--k", type=int, default=8, help="mixture components, used when --bins 0")
+    ap.add_argument("--d", type=int, default=144); ap.add_argument("--layers", type=int, default=3)
+    ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--lr", type=float, default=1.5e-3)
+    ap.add_argument("--batch", type=int, default=300, help="hits per batch"); ap.add_argument("--epochs", type=int, default=24)
     ap.add_argument("--patience", type=int, default=4); ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--mem", action="store_true", help="add the hitter's flights in earlier rallies of this match")
     ap.add_argument("--probe", action="store_true")
-    ap.add_argument("--bins", type=int, default=0, help="launch as bins per number, one after the other, instead of a mixture")
+    ap.add_argument("--bins", type=int, default=24, help="launch as bins per number, one after the other, instead of a mixture")
     ap.add_argument("--sig", type=float, default=0.05, help="narrowest spread of a mixture component, in sd")
     ap.add_argument("--wc", type=float, default=0.3, help="training weight of the contact-point part")
     ap.add_argument("--lags", type=int, default=2, help="past flights copied into the state token")
     ap.add_argument("--direct", action="store_true"); ap.add_argument("--name", default=None)
+    ap.add_argument("--merge", action="store_true", help="score fold files written by earlier --folds runs")
     ap.add_argument("--verbose", action="store_true"); ap.add_argument("--no-ledger", action="store_true")
     a = ap.parse_args(); torch.set_num_threads(a.threads); t0 = time.time()
     x = pd.read_csv(a.file); lab = label_table(a.split, x.match.unique())
@@ -214,7 +219,7 @@ def main():
     sfold = np.array([fold[s[2][0]] for s in seqs]); n = len(q)
     print(f"{n} targets, {(hit < 0).sum()} missed, {good.mean():.3f} with a readable flight ({time.time() - t0:.0f}s)", flush=True)
     P = np.full((n, 18), np.nan); R = {k: np.full(n, np.nan) for k in ("land_err", "flight_nll", "p_lost", "netz_err", "floor_err", "name_nll")}
-    for f in a.folds:
+    for f in () if a.merge else a.folds:
         t1 = time.time(); tr, te = fold != f, fold == f
         es = np.isin(D["match"], list(_inner_es(D["match"][tr], f))) & tr
         predict, nf, ns, best, ep = fit_flight(D, seqs, tr, es, a, a.seed)
@@ -252,20 +257,27 @@ def main():
         print(f"fold {f}: nll {nl.mean():.4f} (readable {nl[gr].mean():.4f}) flight {np.nanmean(R['flight_nll'][gi]):.3f} "
               f"naming real flights {np.nanmean(R['name_nll'][gi]):.3f} land {np.nanmedian(R['land_err'][rows]):.2f} m "
               f"net {np.nanmedian(R['netz_err'][gi]):.2f} m floor {np.nanmedian(R['floor_err'][gi]):.2f} m inner {best:.4f} ep {ep} ({time.time() - t1:.0f}s)", flush=True)
-    done = np.isin(fold, a.folds)
-    le = R["land_err"][done] if not a.direct else None
-    s = score_g1(P[done], y[done], fold[done], le); o = s["overall"]
     model = a.name or ("flightnet_direct" if a.direct else "flightnet") + "@" + a.tag
+    base = f"results/oof/eval/g1/{model}/{a.split}_s{a.seed}"; os.makedirs(os.path.dirname(base), exist_ok=True)
+    if not a.merge:   # folds can run in separate processes; --merge scores them together
+        for f in a.folds:
+            np.savez_compressed(f"{base}_f{f}.npz", P=P, **R)
+    for f in range(N_FOLDS) if a.merge else ():
+        z = np.load(f"{base}_f{f}.npz"); m = fold == f; P[m] = z["P"][m]
+        for k in R:
+            R[k][m] = z[k][m]
+    done = np.isfinite(P).all(1)
+    s = score_g1(P[done], y[done], fold[done], None if a.direct else R["land_err"][done]); o = s["overall"]
     print(model, " ".join(f"{k} {v:.4f}" for k, v in o.items() if isinstance(v, float)), flush=True)
-    if len(a.folds) < N_FOLDS or a.no_ledger:
+    if a.no_ledger or not done.all():
         return
-    oof = f"results/oof/eval/g1/{model}/{a.split}_s{a.seed}.npz"; os.makedirs(os.path.dirname(oof), exist_ok=True)
+    oof = base + ".npz"
     np.savez_compressed(oof, P=P, y=y, fold=fold, idx=q.lab_idx.to_numpy(), hit=hit, good=good, land_err_m=R["land_err"], **R)
     ledger.append("run", goal="g1", model=model, split=a.split, seed=a.seed, overall=o, per_fold=s["per_fold"], gates=check_gates("g1", o),
                   oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()), xhat_file=os.path.basename(a.file),
                   extra={k: float(np.nanmean(v) if k in ("flight_nll", "name_nll", "p_lost") else np.nanmedian(v)) for k, v in R.items()} if not a.direct else {},
                   note="next 3D flight, sampled and named; input = 3D rally only (no shot types, players or scores). "
-                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "d", "layers", "drop", "lr", "samples")}))
+                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
 
 
 if __name__ == "__main__":

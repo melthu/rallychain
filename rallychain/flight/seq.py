@@ -130,6 +130,35 @@ def _state(x, k, start, contact=True, fps=None):
     return s
 
 
+MEM = ["d", "z", "logv", "elev", "absaz"]
+N_SIT = 6
+
+
+def memory(x, S, shrink=4.0):
+    """What this hitter did in EARLIER rallies of the same match, at each hit: the shrunk mean of their flights over all
+    situations and over hits in a similar situation (contact near/mid/deep x low/high, from the incoming flight),
+    plus log counts. Shrunk toward both players' mean so far in the match. (H, 2 * 5 + 2)."""
+    A = np.c_[x[["d", "z", "logv", "elev"]].to_numpy(float), np.abs(x.azim.to_numpy(float))]; u = x.usable.to_numpy()
+    d, z = S[:, STATE.index("me_d")], S[:, STATE.index("in_endz")]
+    sit = np.where(np.isfinite(d) & np.isfinite(z), np.digitize(d, [3.0, 4.6]) * 2 + (z > 1.4), -1)
+    hitter = x.hitter.to_numpy(); out = np.full((len(x), 2 * len(MEM) + 2), np.nan)
+    for _, g in x.groupby("match", sort=False):
+        tot, cnt = {}, {}
+        for _, r in g.groupby("rally_id", sort=False):
+            for k in r.index:
+                h, c = hitter[k], sit[k]; na = cnt.get("all", 0)
+                if na == 0:
+                    continue
+                base = tot["all"] / na; n1 = cnt.get(h, 0); m1 = (tot.get(h, 0) + shrink * base) / (n1 + shrink)
+                nb = cnt.get(("all", c), 0); b2 = (tot.get(("all", c), 0) + shrink * base) / (nb + shrink)
+                n2 = cnt.get((h, c), 0); m2 = (tot.get((h, c), 0) + shrink * b2) / (n2 + shrink)
+                out[k] = np.r_[m1, m2, np.log1p(n1), np.log1p(n2)]
+            for k in r.index[u[r.index]]:
+                for key in ("all", hitter[k], ("all", sit[k]), (hitter[k], sit[k])):
+                    tot[key] = tot.get(key, 0) + A[k]; cnt[key] = cnt.get(key, 0) + 1
+    return out
+
+
 def build(lab: pd.DataFrame, x: pd.DataFrame):
     """Arrays for the model.
     hits: S (H,10) state at each hit, F (H,6) flight, usable (H,), start (H,) first row of its rally
@@ -149,5 +178,5 @@ def build(lab: pd.DataFrame, x: pd.DataFrame):
                      for h, n, st in zip(q.hit, q.n_hist, q.start)])
     sg = np.where(side == "far", -1.0, 1.0)
     land = np.c_[sg * (L.landing_cx.to_numpy() - 175) / U, sg * (480 - L.landing_cy.to_numpy()) / U]
-    return dict(x=x, S=S, F=x[FLIGHT].to_numpy(float), usable=x.usable.to_numpy(), start=start, q=q,
+    return dict(x=x, S=S, mem=memory(x, S), F=x[FLIGHT].to_numpy(float), usable=x.usable.to_numpy(), start=start, q=q,
                 y=L.y.to_numpy(), fold=L.fold.to_numpy(), match=L.match.to_numpy(), land=land)
