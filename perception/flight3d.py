@@ -7,6 +7,10 @@ import os, pickle, numpy as np, pandas as pd
 import camera, physics, framefeat
 G, VT = physics.G, physics.VT
 NMAX = 90
+# contact fix (on unless RC_F3FIX=0), same as the adopted 3D rally: contact plane through the hitter's front ankle, contact at least
+# 0.2 m up and 0.3 m on the hitter's side of the net, and a soft penalty when a flight the opponent hit back crosses below the net
+FIX = os.environ.get('RC_F3FIX', '1') == '1'; ZMIN, SIDE, NET_W = (0.2, 0.3, 100.0) if FIX else (0.05, 0.0, 0.0)
+def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + '.pkl'
 COLS = ['f3_z0', 'f3_speed', 'f3_elev', 'f3_vdepth', 'f3_vlat', 'f3_apex', 'f3_endz', 'f3_end_dnet', 'f3_end_x', 'f3_land_dnet',
         'f3_land_x', 'f3_land_t', 'f3_dur', 'f3_rms', 'f3_nvis', 'f3_hit_dnet']
 
@@ -38,16 +42,27 @@ def fit_flights(cam, flights, dt, iters=30, w_prior=30.0, w_end=10.0, fs=8.0):
     UV = np.nan_to_num(UV)
     T = (L - 1) * dt
     vi = np.where(HE[:, None], (PE - PH) / np.maximum(T, dt)[:, None], 0) + np.c_[np.zeros((B, 2)), .5 * G * T]
-    lo = np.c_[PH[:, :2] - 1, np.full(B, .05), np.full((B, 3), -110)]; hi = np.c_[PH[:, :2] + 1, np.full(B, 3.8), np.full((B, 3), 110)]
+    lo = np.c_[PH[:, :2] - 1, np.full(B, ZMIN), np.full((B, 3), -110)]; hi = np.c_[PH[:, :2] + 1, np.full(B, 3.8), np.full((B, 3), 110)]
+    ANS = np.array([bool(f.get('ans')) for f in flights])
+    if SIDE:
+        nr = PH[:, 1] > 6.7; lo[nr, 1] = np.maximum(lo[nr, 1], 6.7 + SIDE); hi[~nr, 1] = np.minimum(hi[~nr, 1], 6.7 - SIDE)
+        bad = lo[:, 1] >= hi[:, 1]; lo[bad, 1], hi[bad, 1] = np.minimum(lo[bad, 1], hi[bad, 1]) - .5, np.maximum(lo[bad, 1], hi[bad, 1]) + .5
     x = np.clip(np.c_[PH, np.clip(vi, -100, 100)], lo + 1e-6, hi - 1e-6)
     ar = np.arange(B)
     def resid(X, rep=1):
-        uv, vis, ph, pe, he, ll = (np.repeat(a, rep, 0) for a in (UV, VIS, PH, PE, HE, L))
+        uv, vis, ph, pe, he, ll, an = (np.repeat(a, rep, 0) for a in (UV, VIS, PH, PE, HE, L, ANS))
         P, _, _ = _sim(X, n, dt); q = _proj(cam, P)
         rp = (q - uv) * vis[..., None]
         rh = w_prior * (X[:, :3] - ph)
         re = w_end * (P[np.arange(len(X)), ll - 1] - pe) * he[:, None]
-        return np.concatenate([rp.reshape(len(X), -1), rh, re], 1)
+        out = [rp.reshape(len(X), -1), rh, re]
+        if NET_W:   # opponent answered: the flight cleared the net
+            y = P[..., 1].copy(); t_ = np.arange(n)[None]; y = np.where(t_ < ll[:, None], y, y[np.arange(len(X)), ll - 1][:, None])
+            sg = np.sign(y - 6.7); ch = sg[:, 1:] != sg[:, :-1]; has = ch.any(1); k = ch.argmax(1); i_ = np.arange(len(X))
+            a, b = P[i_, k], P[i_, k + 1]; den = np.where(np.abs(b[:, 1] - a[:, 1]) > 1e-9, b[:, 1] - a[:, 1], 1.0); t = (6.7 - a[:, 1]) / den
+            q = a + t[:, None] * (b - a); nh = 1.524 + 0.026 * np.minimum(1, np.abs(q[:, 0] - 3.05) / 3.05)
+            out.append((NET_W * np.maximum(0, nh - q[:, 2]) * has * an)[:, None])
+        return np.concatenate(out, 1)
     lam = np.full(B, 1e-2); eps = np.r_[np.full(3, 1e-3), np.full(3, 1e-2)]
     def cost(r, w): return (w * r ** 2).sum(1)
     def weights(r):
@@ -81,10 +96,10 @@ _ctx = {}
 def _context(m):
     if m not in _ctx:
         W = f'{framefeat.WORK}/{m}'; H = np.load(f'{W}/H.npy'); cam = camera.calibrate(H)
-        Pz = np.load(f'{W}/pose.npz'); feet = Pz['feet']
+        Pz = np.load(f'{W}/pose.npz'); feet = Pz['feet']; kp = Pz['kp']
         fps = float(open(f'{W}/fps.txt').read().split()[0])
         raw = pd.read_csv(f'{W}/rallies_ball.csv')
-        _ctx[m] = dict(cam=cam, feet=feet, dt=1 / fps, fps=fps, rx=raw.X.values.astype(float), ry=raw.Y.values.astype(float),
+        _ctx[m] = dict(H=H, kp=kp, cam=cam, feet=feet, dt=1 / fps, fps=fps, rx=raw.X.values.astype(float), ry=raw.Y.values.astype(float),
                        rv=raw.Visibility.values > 0)
     return _ctx[m]
 
@@ -96,9 +111,17 @@ def _feet_m(C, seg_idx, i, side):
         k = j[np.argmin(np.abs(j - i))]; x, y = feet[k, sl]
     return np.array([(x - 25) / camera.U, (y - 150) / camera.U])
 
+def _front_m(C, i, side, fm_):
+    if not FIX: return fm_
+    a = C['kp'][i, 0 if side == 'near' else 1, 15:17]
+    if (a[:, 2] < 0.3).any(): return fm_
+    q = (C['H'] @ np.c_[a[:, :2], np.ones(2)].T).T; g = np.c_[(q[:, 0] / q[:, 2] - 25) / camera.U, (q[:, 1] / q[:, 2] - 150) / camera.U]
+    j = np.argmin(np.abs(g[:, 1] - 6.7)); ok = np.linalg.norm(g[j] - fm_) < 1.5 and (g[j, 1] - 6.7) * (fm_[1] - 6.7) > 0 and abs(g[j, 1] - 6.7) > 0.3
+    return g[j] if ok else fm_
+
 def feats(m, F, S):
     C = _context(m); cam, dt = C['cam'], C['dt']
-    cp = f'{framefeat.WORK}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + '.pkl'
+    cp = cache_path(m, framefeat.WORK)
     cache = pickle.load(open(cp, 'rb')) if os.path.exists(cp) else {}
     sx, sy = F.sx.values * framefeat.IMG_W, F.sy.values * framefeat.IMG_H
     segs = F.seg.values; seg_index = {sg: idx for sg, idx in F.groupby('seg').indices.items()}
@@ -116,13 +139,13 @@ def feats(m, F, S):
         uv = np.c_[C['rx'][i0:end + 1], C['ry'][i0:end + 1]]; v = C['rv'][i0:end + 1].copy()
         jump = np.r_[False, np.linalg.norm(np.diff(uv, axis=0), axis=1) > 90] & v & np.r_[False, v[:-1]]; v &= ~jump
         if v.sum() < 3: cache[key] = None; continue
-        fh = _feet_m(C, sidx, i0, side)
+        fh = _front_m(C, i0, side, _feet_m(C, sidx, i0, side))
         ph = physics.plane_point(cam, (sx[i0], sy[i0]), fh) if np.isfinite(sx[i0]) else np.r_[fh, 1.5]; ph[2] = np.clip(ph[2], .05, 3.5)
         pe = None
         if i1 is not None:
-            fr = _feet_m(C, sidx, i1, side1)
+            fr = _front_m(C, i1, side1, _feet_m(C, sidx, i1, side1))
             pe = physics.plane_point(cam, (sx[i1], sy[i1]), fr) if np.isfinite(sx[i1]) else np.r_[fr, 1.5]; pe[2] = np.clip(pe[2], .05, 3.5)
-        todo.append((key, dict(uv=uv, vis=v, ph=ph, pe=pe)))
+        todo.append((key, dict(uv=uv, vis=v, ph=ph, pe=pe, ans=i1 is not None and side1 != side)))
     # batch by length to limit padding
     todo.sort(key=lambda t: len(t[1]['uv']))
     for a in range(0, len(todo), 256):

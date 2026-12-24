@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse', 'rally3d', 'camfit'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse', 'rally3d', 'camfit', 'f3fix'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
@@ -76,7 +76,7 @@ for j in CFG.get('jobs', []):
 if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) next to the stroke predictions
     os.makedirs(f'{W}/f3d', exist_ok=True); nf = 0
     for d in glob.glob(f'{ROOT}/data/work/*/'):
-        p = [q for q in (f'{d}/flight3d_cache_camfit.pkl', f'{d}/flight3d_cache.pkl') if os.path.exists(q)]
+        p = [q for q in (f'{d}/flight3d_cache_camfit_fix.pkl', f'{d}/flight3d_cache_fix.pkl', f'{d}/flight3d_cache_camfit.pkl', f'{d}/flight3d_cache.pkl') if os.path.exists(q)]
         if p: shutil.copy(p[0], f'{W}/f3d/{os.path.basename(d.rstrip("/"))}.pkl'); nf += 1
     for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}_clock.txt')   # the label-time offset each match used
     print('saved 3D fits', nf, flush=True)
@@ -88,7 +88,7 @@ if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clo
         shutil.copytree(src[0], pd_, dirs_exist_ok=True)
         for p in glob.glob('/kaggle/input/**/f3d/*.pkl', recursive=True):
             m = os.path.basename(p)[:-4]
-            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache' + ('_camfit' if CFG.get('camfit') else '') + '.pkl')
+            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache' + ('_camfit' if CFG.get('camfit') else '') + ('_fix' if CFG.get('f3fix') else '') + '.pkl')
         for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):   # the run's clock (fine.txt is made during a run, not stored in work.tar for every match)
             m = os.path.basename(p)[:-10]
             if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
@@ -120,4 +120,4 @@ if CFG.get('rally3d'):   # 3D rally for every match from an attached run's predi
         if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
     sys.path.insert(0, f'{ROOT}/perception'); import camera, framefeat, rally3d_all
     camera.FIT = bool(X.get('camfit')); framefeat.CLOCKFIX = True
-    rally3d_all.main(src, f'{W}/r3d', procs=os.cpu_count()); print('rally3d done', flush=True)
+    rally3d_all.main(src, f'{W}/r3d', only=tuple(X.get('only', ())), procs=os.cpu_count()); print('rally3d done', flush=True)

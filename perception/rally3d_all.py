@@ -41,6 +41,8 @@ def one(args):
             FL += rows
             RL.append(dict(match=m, set=r['set'], rally=r['rally'], hits=len(r['hits']), flights=len(fls),
                            all_joined=all(x['joins'] for x in rows[:-1]) and len(fls) == len(r['hits'])))
+        os.makedirs(f'{out_dir}/per_match', exist_ok=True)   # per-match checks too, so a run cut short keeps finished matches
+        pd.DataFrame(FL).to_csv(f'{out_dir}/per_match/{m}_flights.csv', index=False); pd.DataFrame(RL).to_csv(f'{out_dir}/per_match/{m}_rallies.csv', index=False)
         print(m, len(D['rallies']), 'rallies', round(time.time() - t0, 1), 's', flush=True)
     return FL, RL
 def main(pred_dir, out_dir, only=(), procs=1):
