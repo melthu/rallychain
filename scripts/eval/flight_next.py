@@ -27,7 +27,7 @@ from rallychain.eval import ledger  # noqa: E402
 from rallychain.eval.models import _inner_es  # noqa: E402
 from rallychain.eval.scorers import check_gates, score_g1  # noqa: E402
 from rallychain.flight.model import FlightNet, Namer, Norm  # noqa: E402
-from rallychain.flight.movement import movement  # noqa: E402
+from rallychain.flight.movement import cutoffs, movement  # noqa: E402
 from rallychain.flight.seq import FLIGHT, STATE, build, flight_vec, simulate  # noqa: E402
 from rallychain.splits import N_FOLDS, assert_no_canary, assert_no_test  # noqa: E402
 from rallychain.xhat_gap import label_table  # noqa: E402
@@ -86,12 +86,12 @@ def fit_flight(D, seqs, tr, es, a, seed):
     ns, nf = Norm(D["S"][trh]), Norm(D["F"][trh & u])
     A = nf.z(np.concatenate([D["S"][:, [6, 7, 5]], np.zeros((len(D["S"]), 3))], 1))[:, :3]   # incoming flight's end
     A = np.nan_to_num(np.clip(A, -3, 3)) * (np.arange(len(A)) > D["start"])[:, None]
-    A = torch.from_numpy(np.where((hit >= 0)[:, None], A[np.maximum(hit, 0)], 0).astype(np.float32))
+    A = (0 if a.early else 1) * torch.from_numpy(np.where((hit >= 0)[:, None], A[np.maximum(hit, 0)], 0).astype(np.float32))
     S = ns(D["S"]); F = np.concatenate([nf(np.where(u[:, None], D["F"], np.nan)), (~u)[:, None].astype(np.float32)], 1)
     if a.lags:
         k = np.arange(len(S)); lag = []
         for j in range(1, a.lags + 1):
-            ok = k - j >= D["start"]; lag.append(np.where(ok[:, None], F[np.maximum(k - j, 0)], 0))
+            ok = (k - j >= D["start"]) & (not a.early or j > 1); lag.append(np.where(ok[:, None], F[np.maximum(k - j, 0)], 0))
         S = np.concatenate([S] + lag, 1).astype(np.float32)
     if a.mem:
         S = np.concatenate([S, Norm(D["mem"][trh])(D["mem"])], 1)
@@ -101,7 +101,7 @@ def fit_flight(D, seqs, tr, es, a, seed):
     bS = np.pad(ns(blank), ((0, 0), (0, S.shape[1] - 2 * len(STATE)))); bF = np.r_[nf(np.full((1, 6), np.nan))[0], 1].astype(np.float32)
     Y = torch.from_numpy(np.nan_to_num(np.clip(nf.z(D["F"]), -8, 8))[np.maximum(hit, 0)].astype(np.float32))
     y = torch.tensor(D["y"]); g = torch.from_numpy(good)
-    net = FlightNet(S.shape[1], F.shape[1], k=a.k, d=a.d, layers=a.layers, drop=a.drop, direct=a.direct, bins=a.bins, sig_min=a.sig)
+    net = FlightNet(S.shape[1], F.shape[1], k=a.k, d=a.d, layers=a.layers, drop=a.drop, direct=a.direct, bins=a.bins, sig_min=a.sig, early=a.early)
     if a.bins:
         net.set_bins(Y[torch.from_numpy(good & tr & ~es)][:, 3:])
     seq_m = np.array([D["match"][s[2][0]] for s in seqs])
@@ -210,6 +210,8 @@ def main():
     ap.add_argument("--name-w", type=float, default=0.0, help="weight of a shot-name loss on the rally vector (0 = none)")
     ap.add_argument("--move", choices=["feet", "pose"], help="add the last half second of movement before each hit")
     ap.add_argument("--move-dir"); ap.add_argument("--move-cut", type=float, default=0.0, help="stop this many seconds before the hit")
+    ap.add_argument("--early", action="store_true", help="true forecast --move-cut seconds before the hit: also drops the "
+                    "flight still in the air, contact point, hit time and feet after the cutoff")
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--bins", type=int, default=24, help="launch as bins per number, one after the other, instead of a mixture")
     ap.add_argument("--sig", type=float, default=0.05, help="narrowest spread of a mixture component, in sd")
@@ -222,8 +224,13 @@ def main():
     x = pd.read_csv(a.file); lab = label_table(a.split, x.match.unique())
     x = x[x.match.isin(set(lab.match))]; assert_no_test(lab.match); assert_no_canary(lab.match)
     D = build(lab, x); q, y, fold = D["q"], D["y"], D["fold"]
+    assert not a.early or a.move
     if a.move:
-        ft, ps = movement(D["x"], a.move_dir, a.move_cut); D["mv"] = ft if a.move == "feet" else np.concatenate([ft, ps], 1)
+        ft, ps, now = movement(D["x"], a.move_dir, cutoffs(D["x"], a.move_cut) if a.early else a.move_cut, True)
+        if a.early:      # everything read at or after the cutoff goes: feet are those at the cutoff, the rest is blanked
+            D["S"][:, :4] = now; D["S"][:, 4:8] = np.nan
+            D["mem"][:, [5, 6, 7, 8, 9, 11]] = np.nan      # these look up the contact point's depth and height
+        D["mv"] = ft if a.move == "feet" else np.concatenate([ft, ps], 1)
         print(f"movement seen: feet {np.isfinite(ft).mean():.3f}, joints {np.isfinite(ps).mean():.3f}", flush=True)
     hit = q.hit.to_numpy()
     good = (hit >= 0) & D["usable"][np.maximum(hit, 0)]; seqs = sequences(D)
@@ -239,7 +246,7 @@ def main():
         if a.direct:
             P[rows] = samp; print(f"fold {f}: nll {-np.log(P[rows, y[rows]]).mean():.4f} inner {best:.4f} ep {ep} ({time.time() - t1:.0f}s)", flush=True); continue
         Sq = ns(np.where((hit >= 0)[:, None], D["S"][np.maximum(hit, 0)], np.nan))
-        prev = np.where((hit >= 0) & (q.n_hist > 0), hit - 1, -1)
+        prev = np.where((hit >= 0) & (q.n_hist > 0) & (not a.early), hit - 1, -1)
         Fp = nf(np.where(((prev >= 0) & D["usable"][prev])[:, None], D["F"][prev], np.nan))
 
         def inp(r, fl):
@@ -289,7 +296,7 @@ def main():
                   oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()), xhat_file=os.path.basename(a.file),
                   extra={k: float(np.nanmean(v) if k in ("flight_nll", "name_nll", "p_lost") else np.nanmedian(v)) for k, v in R.items()} if not a.direct else {},
                   note="next 3D flight, sampled and named; input = 3D rally only (no shot types, players or scores). "
-                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "move", "move_cut", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
+                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "move", "move_cut", "early", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
 
 
 if __name__ == "__main__":

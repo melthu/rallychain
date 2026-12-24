@@ -20,8 +20,17 @@ JOINTS = ["nose", "lsho", "rsho", "lelb", "relb", "lwri", "rwri", "lhip", "rhip"
 CONF = 0.3
 
 
-def movement(x: pd.DataFrame, folder: str, cut: float = 0.0):
-    """x: seq.hits_table output (row order = hits). Returns (feet (H, 16), pose (H, 13 * 2 * 5)), NaN = not seen."""
+def cutoffs(x: pd.DataFrame, cut: float):
+    """Seconds before each hit at which watching stops: `cut`, or one frame after the opponent's hit if that is later."""
+    dt = (x.groupby("rally_id").frame.diff() / x.fps).to_numpy(float)
+    return np.where(np.isfinite(dt), np.minimum(cut, np.maximum(dt - 1 / x.fps.to_numpy(float), 0)), cut)
+
+
+def movement(x: pd.DataFrame, folder: str, cut=0.0, where=False):
+    """x: seq.hits_table output (row order = hits); cut: seconds, one number or one per hit.
+    Returns (feet (H, 16), pose (H, 13 * 2 * 5)), NaN = not seen; with where=True also both players' feet at the
+    last frame read, (H, 4): hitter u, d, opponent u, d as in seq.STATE."""
+    cut = np.broadcast_to(np.asarray(cut, float), len(x)); now = np.full((len(x), 4), np.nan)
     H = len(x); feet = np.full((H, len(LAGS), 4), np.nan); pose = np.full((H, 5, len(JOINTS), 2), np.nan)
     for m, g in x.groupby("match", sort=False):
         p = os.path.join(folder, f"{m}_movement.csv.gz")
@@ -44,13 +53,15 @@ def movement(x: pd.DataFrame, folder: str, cut: float = 0.0):
         fps = g.fps.to_numpy(float); far = (g.side == "far").to_numpy(); sg = np.where(far, -1.0, 1.0)
         fi = []
         for t in LAGS:
-            want = hk - np.round((cut + t) * fps) + 0.25        # last frame at or before the wanted time
+            want = hk - np.round((cut[rows] + t) * fps) + 0.25        # last frame at or before the wanted time
             i = np.searchsorted(key, want) - 1; ok = (i >= 0) & (want - key[np.maximum(i, 0)] < 3); fi.append((np.maximum(i, 0), ok))
 
         def side(A, i, own):
             f = far if own else ~far
             return np.where(f.reshape((-1,) + (1,) * (A["far"].ndim - 1)), A["far"][i], A["near"][i])
         i0, ok0 = fi[0]
+        a0, b0 = side(ft, i0, True), side(ft, i0, False)
+        now[rows] = np.where(ok0[:, None], np.c_[sg * (a0[:, 0] - 3.05), sg * (a0[:, 1] - 6.7), sg * (b0[:, 0] - 3.05), -sg * (b0[:, 1] - 6.7)], np.nan)
         for a, (i, ok) in enumerate(fi):
             for b, own in ((0, True), (2, False)):
                 delta = (side(ft, i, own) - side(ft, i0, own)) * sg[:, None]
@@ -60,4 +71,5 @@ def movement(x: pd.DataFrame, folder: str, cut: float = 0.0):
                 pose[rows, a] = np.where(ok[:, None, None], J, np.nan)
         J = side(jt, i0, False) * np.stack([sg, np.ones_like(sg)], 1)[:, None]
         pose[rows, 4] = np.where(ok0[:, None, None], J, np.nan)
-    return feet[:, 1:].reshape(H, -1), pose.reshape(H, -1)
+    out = feet[:, 1:].reshape(H, -1), pose.reshape(H, -1)
+    return out + (now,) if where else out

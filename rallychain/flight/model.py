@@ -35,8 +35,9 @@ class Norm:
 
 
 class FlightNet(nn.Module):
-    def __init__(self, n_state, n_flight, k=8, d=96, layers=3, heads=4, drop=0.1, max_hits=80, move=0, direct=False, bins=0, sig_min=SIG_MIN):
+    def __init__(self, n_state, n_flight, k=8, d=96, layers=3, heads=4, drop=0.1, max_hits=80, early=False, move=0, direct=False, bins=0, sig_min=SIG_MIN):
         super().__init__()
+        self.early = early
         self.bins, self.sig_min = bins, sig_min
         self.k, self.direct, self.move = k, direct, move
         self.fs = nn.Sequential(nn.Linear(n_state, d), nn.GELU(), nn.Linear(d, d))
@@ -69,6 +70,8 @@ class FlightNet(nn.Module):
             s = s + self.fm(M)
         h = torch.stack([s, self.ff(F) + self.kind.weight[1] + p], 2).reshape(B, 2 * T, -1)
         mask = torch.triu(torch.ones(2 * T, 2 * T, dtype=torch.bool), 1)
+        if self.early:   # forecasting before the hit: state k must not see flight k-1, which is still in the air
+            i = torch.arange(1, T); mask[2 * i, 2 * i - 1] = True
         return self.drop(self.norm(self.enc(h, mask=mask))[:, 0::2])
 
     def _mix(self, o, shift):
