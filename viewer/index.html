@@ -14,6 +14,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Helvetica,Arial,sans-serif;overflow-x:clip}
 main{max-width:1720px;margin:0 auto;padding:14px 20px 40px}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:12px}
+#grp{margin:-4px 0 10px;color:var(--mute)}
 h1{font-size:20px;margin:0 auto 0 0;font-weight:700}
 button,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--rule);height:36px;padding:0 11px;border-radius:0;cursor:pointer}
 select{max-width:100%;font-size:16px}
@@ -57,6 +58,7 @@ tbody tr{cursor:pointer}tbody tr:hover,tbody tr.on{background:var(--soft)}
 <main>
 <header><h1>3D rally viewer</h1>
 <div class="seg"><button id="prevR" aria-label="Previous rally">‹</button><select id="rally" aria-label="Rally"></select><button id="nextR" aria-label="Next rally">›</button></div></header>
+<p id="grp"></p>
 <div id="msg" role="status">Loading…</div>
 <div id="stage">
  <div class="pane"><div id="novid" hidden>No clip for this rally yet</div><video id="vid" muted playsinline preload="auto"></video><canvas id="ov"></canvas></div>
@@ -201,14 +203,14 @@ function measure(F,k){const P=F.P,e=P[P.length-1],m=F.m={contact:P[0][2],peak:Ma
   if(F.ss&&F.ss.land)m.land=Math.hypot(e[0]-F.ss.land[0],e[1]-F.ss.land[1]);
   const w=m.why;if(m.contact>LIM.high)w.push('contact too high');if(!m.last&&m.net===null)w.push('never crosses the net');if(!m.last&&m.net!==null&&m.net<-LIM.net)w.push('passes below the net tape');
   if(m.land>LIM.land)w.push('landing far from ShuttleSet');if(e[0]<-LIM.out||e[0]>6.1+LIM.out||e[1]<-LIM.out||e[1]>13.4+LIM.out)w.push('ends far outside the court');
-  if(F.rms>LIM.rms)w.push('does not match the video');if(m.tr<LIM.tracked)w.push('shuttle mostly not tracked');if(!F.ss)w.push('hit not in ShuttleSet');else if(F.ss.type!==F.type)m.type=1}
+  if(F.rms>LIM.rms)w.push('does not match the video');if(m.tr<LIM.tracked)w.push('shuttle mostly not tracked');if(!F.ss)w.push('hit not in ShuttleSet');else{if(F.ss.hitter!==F.hitter)w.push('wrong player, says ShuttleSet');if(F.ss.type!==F.type)m.type=1}}
 function table(){const tb=$('tb');tb.replaceChildren(...R.flights.map((F,k)=>{const m=F.m,tr=document.createElement('tr'),c=(t,cl)=>{const d=document.createElement('td');d.textContent=t;if(cl)d.className=cl;tr.append(d)},n=(v,bad)=>c(v==null?'–':(Math.abs(v)<.05?0:v).toFixed(1),bad?'e':'');
   c(k+1,'l');c(F.hitter,'l '+F.side);c(F.type,'l');c(F.ss?F.ss.type:'–','l'+(m.type?' e':''));n(m.contact,m.contact>LIM.high);n(m.peak);n(m.net,!m.last&&m.net!==null&&m.net<-LIM.net);n(m.land,m.land>LIM.land);c(F.rms.toFixed(0),F.rms>LIM.rms?'e':'');c(Math.round(m.tr*100)+'%',m.tr<LIM.tracked?'e':'');c(m.why.join(', '),'l why');
   tr.onclick=()=>goShot(k);return tr}))}
 function caption(){const flat=R.pose_kind!=='3d',el=$('cap');el.replaceChildren();const b=document.createElement('b');b.textContent='Reading the 3D. ';
   el.append(b,`The line is thick where the tracker saw the shuttle and thin where physics filled the gap. × is ShuttleSet’s landing: for a returned shot, the spot where the opponent met the shuttle. The red line on the floor is the distance from it. On the video, the white ring is the 3D shuttle and the red + is the tracked one; they can agree while the depth is wrong, because every point on the camera sight line looks the same to the broadcast camera. `
   +(flat?'Players are approximate: their 2D joints are stood upright at the feet, so arms and legs have no real depth. ':'')
-  +`“Worth a look” marks a shot whose contact is above ${LIM.high} m, passes below the net tape, ends over ${LIM.land} m from ShuttleSet’s landing or over ${LIM.out} m outside the court, sits over ${LIM.rms} px off the video, is tracked in under half its frames, or has no ShuttleSet hit within 8 frames. `+(R.missed&&R.missed.length?`A red diamond on the timeline is a ShuttleSet hit the 3D missed (${R.missed.map(s=>s.type).join(', ')}).`:''))}
+  +`“Worth a look” marks a shot whose contact is above ${LIM.high} m, passes below the net tape, ends over ${LIM.land} m from ShuttleSet’s landing or over ${LIM.out} m outside the court, sits over ${LIM.rms} px off the video, is tracked in under half its frames, has no ShuttleSet hit within 8 frames, or was hit by the other player according to ShuttleSet. `+(R.missed&&R.missed.length?`A red diamond on the timeline is a ShuttleSet hit the 3D missed (${R.missed.map(s=>s.type).join(', ')}). `:'')+(R.unlabelled?`ShuttleSet has ${R.unlabelled} shots in this rally with no type or landing, so a real hit can read as “not in ShuttleSet”.`:''))}
 // ---------- time ----------
 function segs(){const n=R.n-1;$('segs').replaceChildren(...R.flights.map((F,k)=>{const i=document.createElement('i'),b=document.createElement('b'),e=k+1<R.flights.length?R.flights[k+1].f:Math.min(n,F.f+F.P.length-1);b.textContent=F.type;i.append(b);i.title=`${k+1}. ${F.hitter}, ${F.type}`;i.className=F.side+(F.m.why.length?' bad':'');i.style.left=F.f/n*100+'%';i.style.width=Math.max(.3,(e-F.f)/n*100)+'%';return i}),...(R.missed||[]).map(s=>{const i=document.createElement('u');i.style.left=s.frame/n*100+'%';i.title=`Missed: ${s.hitter}, ${s.type}`;return i}));narrow()}
 function narrow(){for(const i of $('segs').children)if(i.tagName==='I')i.classList.toggle('thin',i.offsetWidth<46)}
@@ -233,7 +235,7 @@ function tick(now){requestAnimationFrame(tick);if(!R)return;
 let loopK=0,loopEnd=0;const armLoop=()=>{loopK=cur;loopEnd=R?flightEnd():0};
 function draw(){dirty=false;pose();ren.render(scene,cam);labels();overlay()}
 // ---------- loading and controls ----------
-async function load(i){ri=(i+list.length)%list.length;setPlayOff();const r=list[ri];$('rally').value=ri;$('msg').textContent='Loading…';$('msg').hidden=false;
+async function load(i){ri=(i+list.length)%list.length;setPlayOff();const r=list[ri];$('rally').value=ri;$('grp').textContent=r.group+(r.note?'. '+r.note:'');$('msg').textContent='Loading…';$('msg').hidden=false;
   try{const d=await(await fetch(r.data)).json();if(list[ri]!==r)return;R=d;const c=d.cam;R.C=[0,1,2].map(j=>-(c.R[0][j]*c.t[0]+c.R[1][j]*c.t[1]+c.R[2][j]*c.t[2]));R.flights.forEach(measure);
     if(vid.src.startsWith('blob:'))URL.revokeObjectURL(vid.src);
     if(R.clip){const u=await blob(R.clip);if(list[ri]!==r)return;vid.src=u;vid.load()}else vid.removeAttribute('src');$('novid').hidden=!!R.clip;vid.hidden=!R.clip;cur=-1;segs();table();caption();show(R.flights[0].f);armLoop();setView(view||'Broadcast',true);$('msg').hidden=true}
@@ -256,7 +258,7 @@ function theme(){for(const n of['air','mat','line','net','truth','near','far','e
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme);const mo=new MutationObserver(theme);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 const ro=new ResizeObserver(()=>{const p=$('three');ren.setSize(p.clientWidth,p.clientHeight,false);cam.aspect=p.clientWidth/p.clientHeight;cam.updateProjectionMatrix();if(R){narrow();if(view)setView(view,true)}dirty=true});ro.observe($('three'));
 theme();
-(async()=>{try{list=await(await fetch('rallies.json')).json();$('rally').replaceChildren(...list.map((r,i)=>{const o=document.createElement('option');o.value=i;o.textContent=r.title;return o}));await load(0)}catch(e){$('msg').textContent='The rally list could not be loaded. '+e.message}requestAnimationFrame(tick)})();
+(async()=>{try{list=await(await fetch('rallies.json')).json();$('rally').replaceChildren(...[...new Set(list.map(r=>r.group))].map(g=>{const s=document.createElement('optgroup');s.label=g;list.forEach((r,i)=>{if(r.group!==g)return;const o=document.createElement('option');o.value=i;o.textContent=r.title;s.append(o)});return s}));await load(0)}catch(e){$('msg').textContent='The rally list could not be loaded. '+e.message}requestAnimationFrame(tick)})();
 self.viewer={show,draw,setView,get R(){return R},goShot};
 }
 </script>
