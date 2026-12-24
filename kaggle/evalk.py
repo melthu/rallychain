@@ -6,7 +6,7 @@ rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel 
 import os, sys, glob, json, tarfile, subprocess, time, shutil
 t0 = time.time()
 CFG = dict(globals().get('CFG_INLINE', {}))
-KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse', 'rally3d', 'camfit', 'f3fix'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
+KNOWN, JOB_KNOWN = {'overlay', 'jobs', 'clean', 'clean_only', 'ball_csv', 'save_f3d', 'export', 'ball_fuse', 'rally3d', 'camfit', 'f3fix', 'f3only'}, {'model', 'over', 'baseline', 'decide', 'splits', 'seeds'}
 bad = set(CFG) - KNOWN | {k for j in CFG.get('jobs', []) for k in set(j) - JOB_KNOWN}
 if bad: raise SystemExit(f'unknown setting(s) {sorted(bad)}; top level {sorted(KNOWN)}, per job {sorted(JOB_KNOWN)}')
 STEPS = {'overlay': [], 'clean': [], 'ball_csv': []}   # what really ran, written into every ledger line of this kernel
@@ -121,3 +121,25 @@ if CFG.get('rally3d'):   # 3D rally for every match from an attached run's predi
     sys.path.insert(0, f'{ROOT}/perception'); import camera, framefeat, rally3d_all
     camera.FIT = bool(X.get('camfit')); framefeat.CLOCKFIX = True
     rally3d_all.main(src, f'{W}/r3d', only=tuple(X.get('only', ())), procs=os.cpu_count()); print('rally3d done', flush=True)
+
+def _f3one(a):
+    m, src = a; import numpy as np, pandas as pd, framefeat, flight3d, camera
+    try:
+        p = pd.read_csv(f'{src}/{m}.csv'); F = framefeat.load(m); r, o = framefeat.clock(m); idx = pd.Series(np.arange(len(F)), index=F.src_frame.values)
+        k = [idx.get(int(round(fr * r + o))) for fr in p.frame]; ok = [x is not None for x in k]
+        S = pd.DataFrame(dict(i=[x for x in k if x is not None], side=p.side.values[ok])); S['seg'] = F.seg.values[S.i.values]
+        S = S.sort_values(['seg', 'i']).reset_index(drop=True); t = time.time(); flight3d.feats(m, F, S)
+        os.makedirs(f'{W}/f3d', exist_ok=True); shutil.copy(flight3d.cache_path(m, f'{ROOT}/data/work'), f'{W}/f3d/{m}_flight3d_cache_camfit_fix_last.pkl')
+        print(m, len(S), 'strokes', round(time.time() - t), 's', flush=True); return m
+    except Exception as e: print('FAILED', m, repr(e), flush=True); return None
+if CFG.get('f3only'):   # stroke-file 3D fits only (flight3d with contact + last-shot fix) from an attached run's predictions, saved per match
+    X = CFG['f3only']; src = glob.glob(f"/kaggle/input/**/pred/{X['model']}/{X['split']}{X.get('seed', 0)}/", recursive=True)[0]
+    for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):
+        m = os.path.basename(p)[:-10]
+        if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
+    sys.path.insert(0, f'{ROOT}/perception'); import camera, framefeat, flight3d
+    camera.FIT = True; framefeat.CLOCKFIX = True; assert flight3d.FIX and flight3d.LAST
+    ms = [m for m in X['only'] if os.path.exists(f'{src}/{m}.csv')]; print('f3only', len(ms), 'matches', flush=True)
+    import multiprocessing as mp
+    with mp.get_context('fork').Pool(os.cpu_count()) as pool: done = pool.map(_f3one, [(m, src) for m in ms], chunksize=1)
+    print('f3only done', sum(d is not None for d in done), 'of', len(ms), flush=True)
