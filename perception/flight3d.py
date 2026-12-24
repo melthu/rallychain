@@ -10,7 +10,11 @@ NMAX = 90
 # contact fix (on unless RC_F3FIX=0), same as the adopted 3D rally: contact plane through the hitter's front ankle, contact at least
 # 0.2 m up and 0.3 m on the hitter's side of the net, and a soft penalty when a flight the opponent hit back crosses below the net
 FIX = os.environ.get('RC_F3FIX', '1') == '1'; ZMIN, SIDE, NET_W = (0.2, 0.3, 100.0) if FIX else (0.05, 0.0, 0.0)
-def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + '.pkl'
+# last-shot model (on unless RC_F3LAST=0), same as rally3d.LAST_V2: the rally's last flight is fitted with physics.fit_last (stops in
+# the net or rests on the floor) on the track up to the first 10-frame gap, at most 2.5 s, and its landing is where that model comes to rest
+LAST = FIX and os.environ.get('RC_F3LAST', '1') == '1'
+EXTRA = ['f3_x0', 'f3_y0', 'f3_med_px_toland', 'f3_ends_net']   # stored in the cache for the export, not model features
+def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + '.pkl'
 COLS = ['f3_z0', 'f3_speed', 'f3_elev', 'f3_vdepth', 'f3_vlat', 'f3_apex', 'f3_endz', 'f3_end_dnet', 'f3_end_x', 'f3_land_dnet',
         'f3_land_x', 'f3_land_t', 'f3_dur', 'f3_rms', 'f3_nvis', 'f3_hit_dnet']
 
@@ -131,6 +135,7 @@ def feats(m, F, S):
         nxt = k + 1 < len(S) and S.seg.iat[k + 1] == sg
         i1 = int(S.i.iat[k + 1]) if nxt else None; side1 = S.side.iat[k + 1] if nxt else None
         key = (i0, i1, side, side1); keys.append(key)
+        pkey = keys[-2] if k > 0 and S.seg.iat[k - 1] == sg else None
         if key in cache or key in seen: continue
         seen.add(key)
         sidx = seg_index[sg]
@@ -138,6 +143,9 @@ def feats(m, F, S):
         if end - i0 < 3: cache[key] = None; continue
         uv = np.c_[C['rx'][i0:end + 1], C['ry'][i0:end + 1]]; v = C['rv'][i0:end + 1].copy()
         jump = np.r_[False, np.linalg.norm(np.diff(uv, axis=0), axis=1) > 90] & v & np.r_[False, v[:-1]]; v &= ~jump
+        if LAST and i1 is None:   # track up to the first gap longer than 10 frames
+            vi_ = np.where(v)[0]; d_ = np.diff(vi_); big = np.where(d_ > 10)[0]
+            if len(big): cut = vi_[big[0]] + 1; uv, v = uv[:cut], v[:cut]
         if v.sum() < 3: cache[key] = None; continue
         fh = _front_m(C, i0, side, _feet_m(C, sidx, i0, side))
         ph = physics.plane_point(cam, (sx[i0], sy[i0]), fh) if np.isfinite(sx[i0]) else np.r_[fh, 1.5]; ph[2] = np.clip(ph[2], .05, 3.5)
@@ -145,7 +153,8 @@ def feats(m, F, S):
         if i1 is not None:
             fr = _front_m(C, i1, side1, _feet_m(C, sidx, i1, side1))
             pe = physics.plane_point(cam, (sx[i1], sy[i1]), fr) if np.isfinite(sx[i1]) else np.r_[fr, 1.5]; pe[2] = np.clip(pe[2], .05, 3.5)
-        todo.append((key, dict(uv=uv, vis=v, ph=ph, pe=pe, ans=i1 is not None and side1 != side)))
+        todo.append((key, dict(uv=uv, vis=v, ph=ph, pe=pe, ans=i1 is not None and side1 != side, pkey=pkey)))
+    lasts = [t for t in todo if t[0][1] is None] if LAST else []; todo = [t for t in todo if t[0][1] is not None or not LAST]
     # batch by length to limit padding
     todo.sort(key=lambda t: len(t[1]['uv']))
     for a in range(0, len(todo), 256):
@@ -157,7 +166,22 @@ def feats(m, F, S):
                               f3_vdepth=sgn * x[4], f3_vlat=x[3], f3_apex=float(P[:, 2].max()), f3_endz=float(P[-1, 2]),
                               f3_end_dnet=float(sgn * (P[-1, 1] - 6.7)), f3_end_x=float(P[-1, 0]), f3_land_dnet=float(sgn * (ly - 6.7)),
                               f3_land_x=float(lx), f3_land_t=float(lt), f3_dur=len(P) * dt, f3_rms=r['rms'], f3_nvis=r['nvis'],
-                              f3_hit_dnet=float(-sgn * (x[1] - 6.7)))
+                              f3_hit_dnet=float(-sgn * (x[1] - 6.7)), f3_x0=float(x[0]), f3_y0=float(x[1]),
+                              f3_med_px_toland=float(np.median(np.linalg.norm(_proj(cam, P[None])[0] - fl['uv'][:len(P)], axis=1)[fl['vis'][:len(P)]])) if fl['vis'][:len(P)].any() else np.nan,
+                              f3_ends_net=0.0)
+    if LAST:   # rally-ending flights: one at a time with the net/floor model
+        for key, fl in lasts:
+            ph = fl['ph']
+            ft = physics.fit_last(cam, fl['uv'], fl['vis'], dt, ph); x = np.r_[ft['p0'], ft['v0']]
+            Pe, Se = physics.simulate_end(ft['p0'], ft['v0'], len(fl['uv']) + int(2.5 / dt), dt); r_ = np.where(Se == 2)[0]
+            k_ = int(r_[0]) if len(r_) else len(Pe) - 1; P = ft['P']; near = key[2] == 'near'; sgn = -1 if near else 1
+            q = camera.project(cam, Pe[:len(fl['uv'])]); e = np.linalg.norm(q - fl['uv'], axis=1); m_ = fl['vis'] & (np.arange(len(e)) <= k_)
+            cache[key] = dict(f3_z0=x[2], f3_speed=float(np.linalg.norm(x[3:])), f3_elev=float(np.degrees(np.arctan2(x[5], np.hypot(x[3], x[4])))),
+                              f3_vdepth=sgn * x[4], f3_vlat=x[3], f3_apex=float(Pe[:k_ + 1, 2].max()), f3_endz=float(P[-1, 2]),
+                              f3_end_dnet=float(sgn * (P[-1, 1] - 6.7)), f3_end_x=float(P[-1, 0]), f3_land_dnet=float(sgn * (Pe[k_, 1] - 6.7)),
+                              f3_land_x=float(Pe[k_, 0]), f3_land_t=k_ * dt, f3_dur=len(P) * dt, f3_rms=ft['rms_px'], f3_nvis=int(fl['vis'].sum()),
+                              f3_hit_dnet=float(-sgn * (x[1] - 6.7)), f3_x0=float(x[0]), f3_y0=float(x[1]),
+                              f3_med_px_toland=float(np.median(e[m_])) if m_.any() else np.nan, f3_ends_net=float((Se[:k_ + 1] == 1).any()))
     pickle.dump(cache, open(cp, 'wb'))
     rows = [cache.get(k) or {} for k in keys]
     return pd.DataFrame(rows, columns=COLS).astype(float)

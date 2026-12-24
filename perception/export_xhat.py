@@ -24,7 +24,7 @@ def export(model, split, seed=0, out=None, with_gold=False, f3d=False, clockfix=
                 nx = j + 1 < len(p) and seg[j + 1] == seg[j] and seg[j] is not None
                 key = (k[j], k[j + 1] if nx else None, p.side.iat[j], p.side.iat[j + 1] if nx else None)
                 c = cache.get(key) if k[j] is not None else None; nk[0] += key in cache; nk[1] += 1
-                f3.append({c_: (c or {}).get(c_, np.nan) for c_ in flight3d.COLS})
+                f3.append({c_: (c or {}).get(c_, np.nan) for c_ in flight3d.COLS + flight3d.EXTRA})
         for j, (kk, h) in enumerate(zip(k, hs)):
             a = feet[kk, h] if kk is not None else [np.nan] * 2; b = feet[kk, 1 - h] if kk is not None else [np.nan] * 2
             rows.append(dict(match=m, **p.iloc[j].to_dict(), hit_cx=a[0], hit_cy=a[1], player_location_cx=a[0],

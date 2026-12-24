@@ -76,7 +76,7 @@ for j in CFG.get('jobs', []):
 if CFG.get('save_f3d'):   # keep the per-match 3D flight fits (the 3D rally) next to the stroke predictions
     os.makedirs(f'{W}/f3d', exist_ok=True); nf = 0
     for d in glob.glob(f'{ROOT}/data/work/*/'):
-        p = [q for q in (f'{d}/flight3d_cache_camfit_fix.pkl', f'{d}/flight3d_cache_fix.pkl', f'{d}/flight3d_cache_camfit.pkl', f'{d}/flight3d_cache.pkl') if os.path.exists(q)]
+        p = [q for q in (f'{d}/flight3d_cache_camfit_fix_last.pkl', f'{d}/flight3d_cache_fix_last.pkl', f'{d}/flight3d_cache_camfit_fix.pkl', f'{d}/flight3d_cache_fix.pkl', f'{d}/flight3d_cache_camfit.pkl', f'{d}/flight3d_cache.pkl') if os.path.exists(q)]
         if p: shutil.copy(p[0], f'{W}/f3d/{os.path.basename(d.rstrip("/"))}.pkl'); nf += 1
     for p in glob.glob(f'{ROOT}/data/work/*/fine.txt'): shutil.copy(p, f'{W}/f3d/{os.path.basename(os.path.dirname(p))}_clock.txt')   # the label-time offset each match used
     print('saved 3D fits', nf, flush=True)
@@ -88,7 +88,7 @@ if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clo
         shutil.copytree(src[0], pd_, dirs_exist_ok=True)
         for p in glob.glob('/kaggle/input/**/f3d/*.pkl', recursive=True):
             m = os.path.basename(p)[:-4]
-            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache' + ('_camfit' if CFG.get('camfit') else '') + ('_fix' if CFG.get('f3fix') else '') + '.pkl')
+            if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/flight3d_cache' + ('_camfit' if CFG.get('camfit') else '') + ('_fix' if CFG.get('f3fix') else '') + ('_last' if CFG.get('f3fix') and os.environ.get('RC_F3LAST', '1') == '1' else '') + '.pkl')
         for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):   # the run's clock (fine.txt is made during a run, not stored in work.tar for every match)
             m = os.path.basename(p)[:-10]
             if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
