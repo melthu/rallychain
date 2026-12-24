@@ -213,16 +213,19 @@ function show(i,seek=true){f=Math.max(0,Math.min(R.n-1,Math.round(i)));const k=M
   $('ph').style.left=f/(R.n-1)*100+'%';$('time').textContent=`Shot ${cur+1} of ${R.flights.length}   ${(f/R.fps).toFixed(2)} s   frame ${f}`;
   const tl=$('tl');tl.setAttribute('aria-valuemin',0);tl.setAttribute('aria-valuemax',R.n-1);tl.setAttribute('aria-valuenow',f);if(seek)seekV();dirty=true}
 function mark(){[...$('segs').children].forEach((e,i)=>e.classList.toggle('on',i===cur));[...$('tb').children].forEach((e,i)=>e.classList.toggle('on',i===cur))}
-let want=null;function seekV(){if(!hasV())return;want=(f+.5)/R.fps;if(!vid.seeking){vid.currentTime=want;want=null}}
-vid.addEventListener('seeked',()=>{if(want!==null&&!playing){vid.currentTime=want;want=null}});
+let want=null;function seekV(){if(!hasV())return;want=(f+.5)/R.fps;if(!vid.seeking&&vid.readyState>0){vid.currentTime=want;want=null}}
+for(const e of['seeked','loadedmetadata'])vid.addEventListener(e,()=>{if(want!==null){vid.currentTime=want;want=null}});   // Safari drops a seek made before the metadata is in
+// While playing, the 3D follows the frame the browser has just put on screen. currentTime is only the fallback: it runs ahead of the picture on phones.
+const rvfc='requestVideoFrameCallback'in HTMLVideoElement.prototype;let onScreen=0;
+if(rvfc){const cb=(_,m)=>{onScreen=Math.round(m.mediaTime*(R?R.fps:0));if(playing&&R)advance(onScreen);vid.requestVideoFrameCallback(cb)};vid.requestVideoFrameCallback(cb)}
+function advance(i){if(vid.seeking)return;if($('loop').checked&&(i>loopEnd||i>=R.n-1)){goShot(loopK);if(hasV()&&vid.paused)vid.play()}
+  else{if(i!==f)show(i,false);if(i>=R.n-1||(hasV()&&vid.ended))setPlay(false)}if(dirty)draw()}
 const flightEnd=()=>cur+1<R.flights.length?R.flights[cur+1].f-1:R.n-1;
 let clock=0,last=0;
-function setPlay(p){if(p&&f>=R.n-1)show(0);playing=p;$('play').textContent=p?'Pause':'Play';if(hasV()){vid.playbackRate=speed;p?vid.play().catch(()=>{setPlay(false)}):(vid.pause(),show(f))}clock=f;last=performance.now()}
+function setPlay(p){const was=playing;if(p&&f>=R.n-1)show(0);playing=p;$('play').textContent=p?'Pause':'Play';if(hasV()){vid.playbackRate=speed;p?vid.play().catch(()=>{setPlay(false)}):(vid.pause(),show(was&&rvfc&&!vid.ended?Math.min(R.n-1,onScreen):f))}clock=f;last=performance.now()}
 function goShot(k){k=Math.max(0,Math.min(R.flights.length-1,k));show(R.flights[k].f);clock=f}
 function tick(now){requestAnimationFrame(tick);if(!R)return;
-  if(playing&&!vid.seeking){let i;if(hasV())i=Math.floor(vid.currentTime*R.fps+.02);else{clock+=(now-last)/1000*R.fps*speed;i=Math.floor(clock)}
-    if($('loop').checked&&(i>loopEnd||i>=R.n-1)){goShot(loopK);if(hasV()&&vid.paused)vid.play()}
-    else{if(i!==f)show(i,false);if(i>=R.n-1||(hasV()&&vid.ended))setPlay(false)}}
+  if(playing){if(!hasV()){clock+=(now-last)/1000*R.fps*speed;advance(Math.floor(clock))}else if(!rvfc)advance(Math.floor(vid.currentTime*R.fps+.02));else if(vid.ended)advance(R.n-1)}
   last=now;step(now);if(dirty)draw()}
 let loopK=0,loopEnd=0;const armLoop=()=>{loopK=cur;loopEnd=R?flightEnd():0};
 function draw(){dirty=false;pose();ren.render(scene,cam);labels();overlay()}
