@@ -59,15 +59,18 @@ AFTER_CUTOFF = re.compile(r"f3_.*_lag1$|y_lag1$|landing_.*_lag1$|land1_|hitter_t
                           r".*_now$|hitter_to_net$|opp_to_net$|opp_off_centre$|hit_height_now$")
 
 
-def pose_columns(lab, x, index, folder, cut, early=False):
+def pose_columns(lab, x, index, folder, cut, early=False, air=None):
     """Feet and pose in the last half second before the matched hit (rallychain/flight/movement.py)."""
     from rallychain.flight.movement import cutoffs, movement
     from rallychain.flight.seq import build as build_seq
     D = build_seq(lab, x); *M, now = movement(D["x"], folder, cutoffs(D["x"], cut) if early else cut, True)
-    M = np.concatenate(M + [now] * early, 1); hit = D["q"].hit.to_numpy()
+    if early and air:
+        z = np.load(air.format(cut=cut)); assert float(z["cut"]) == cut and (z["frame"] == D["x"].frame.to_numpy()).all()
+        now = np.concatenate([now, z["feats"]], 1)
+    k = now.shape[1] * early; M = np.concatenate(M + [now] * early, 1); hit = D["q"].hit.to_numpy()
     M = np.where((hit >= 0)[:, None], M[np.maximum(hit, 0)], np.nan)
     return pd.DataFrame(M, index=D["q"].lab_idx.to_numpy(), 
-                        columns=[f"mv{i}" for i in range(M.shape[1] - 4 * early)] + [f"now{i}" for i in range(4 * early)]).reindex(index)
+                        columns=[f"mv{i}" for i in range(M.shape[1] - k)] + [f"now{i}" for i in range(k)]).reindex(index)
 
 
 def fix_cats(X, names):
@@ -82,13 +85,15 @@ def fix_cats(X, names):
     return X
 
 
-def fit_fold(X, y, land, fold, matches, f, seed, threads):
+def fit_fold(X, y, land, fold, matches, f, seed, threads, landing=True):
     tr, te = fold != f, fold == f
     es = np.isin(matches, list(_inner_es(matches[tr], f))) & tr
     fit = tr & ~es
     b = lgb.train({**CLF, "seed": seed, "num_threads": threads}, lgb.Dataset(X[fit], y[fit]), 4000,
                   valid_sets=[lgb.Dataset(X[es], y[es])], callbacks=[lgb.early_stopping(50, verbose=False)])
     P = b.predict(X[te], num_iteration=b.best_iteration)
+    if not landing:
+        return P, np.full(len(P), np.nan)
     pl = []
     for a in range(2):
         ok = np.isfinite(land[:, a])
@@ -106,10 +111,11 @@ def main():
     ap.add_argument("--splits", nargs="+", default=["A", "B"])
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--arms", nargs="+", default=["labels", "labels_vf", "xhat"])
-    ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--threads", type=int, default=4); ap.add_argument("--no-landing", action="store_true")
     ap.add_argument("--file", nargs="*", default=[], help="SPLIT=path of the x̂ CSV")
     ap.add_argument("--subset", default=None, help="x̂ CSV whose matches form a second scored subset")
     ap.add_argument("--move-dir"); ap.add_argument("--move-cut", type=float, default=0.1, help="arm xhat3dpose: see flight/movement.py")
+    ap.add_argument("--cut-file", help="early arms: cut_refit.py output, {cut} in the path is replaced by the cutoff")
     ap.add_argument("--label-shift", default=None)
     a = ap.parse_args()
     files = dict(f.split("=", 1) for f in a.file)
@@ -145,7 +151,7 @@ def main():
                 X = pd.concat([X, pose_columns(lab, x, X.index, a.move_dir, a.move_cut)], axis=1)
             elif arm.startswith("early"):      # early0.3 / early0.3pose
                 cut = float(arm[5:].replace("pose", "")); X, stats = xhat_features(lab, x, build3d)
-                M = pose_columns(lab, x, X.index, a.move_dir, cut, early=True); now = [f"now{i}" for i in range(4)]
+                M = pose_columns(lab, x, X.index, a.move_dir, cut, early=True, air=a.cut_file); now = [c for c in M if c.startswith("now")]
                 X = pd.concat([X.drop(columns=[c for c in X if AFTER_CUTOFF.match(c)]), M if arm.endswith("pose") else M[now]], axis=1)
             else:
                 raise ValueError(arm)
@@ -154,7 +160,7 @@ def main():
             for seed in a.seeds:
                 Ps, errs, fs = [], [], []
                 for f in range(N_FOLDS):
-                    P, e = fit_fold(X, y, land, fold, matches, f, seed, a.threads)
+                    P, e = fit_fold(X, y, land, fold, matches, f, seed, a.threads, not a.no_landing)
                     Ps.append(P); errs.append(e); fs.append(np.full(len(e), f))
                 order = np.concatenate([np.flatnonzero(fold == f) for f in range(N_FOLDS)])
                 P, err, fo = np.concatenate(Ps), np.concatenate(errs), np.concatenate(fs)

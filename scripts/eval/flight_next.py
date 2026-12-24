@@ -95,7 +95,9 @@ def fit_flight(D, seqs, tr, es, a, seed):
         S = np.concatenate([S] + lag, 1).astype(np.float32)
     if a.mem:
         S = np.concatenate([S, Norm(D["mem"][trh])(D["mem"])], 1)
-    if "mv" in D:
+    if "air" in D:
+        S = np.concatenate([S, Norm(D["air"][trh])(D["air"])], 1)
+    if "mv" in D and a.move != "none":
         S = np.concatenate([S, np.clip(Norm(D["mv"][trh])(D["mv"]), -4, 4)], 1)
     blank = np.full((2, len(STATE)), np.nan); blank[:, 9] = [0, 1]
     bS = np.pad(ns(blank), ((0, 0), (0, S.shape[1] - 2 * len(STATE)))); bF = np.r_[nf(np.full((1, 6), np.nan))[0], 1].astype(np.float32)
@@ -208,10 +210,11 @@ def main():
     ap.add_argument("--patience", type=int, default=8); ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--mem", action="store_true", help="add the hitter's flights in earlier rallies of this match")
     ap.add_argument("--name-w", type=float, default=0.0, help="weight of a shot-name loss on the rally vector (0 = none)")
-    ap.add_argument("--move", choices=["feet", "pose"], help="add the last half second of movement before each hit")
+    ap.add_argument("--move", choices=["none", "feet", "pose"], help="add the last half second of movement before each hit")
     ap.add_argument("--move-dir"); ap.add_argument("--move-cut", type=float, default=0.0, help="stop this many seconds before the hit")
     ap.add_argument("--early", action="store_true", help="true forecast --move-cut seconds before the hit: also drops the "
                     "flight still in the air, contact point, hit time and feet after the cutoff")
+    ap.add_argument("--cut-file", help="with --early: scripts/eval/cut_refit.py output for the same cutoff")
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--bins", type=int, default=24, help="launch as bins per number, one after the other, instead of a mixture")
     ap.add_argument("--sig", type=float, default=0.05, help="narrowest spread of a mixture component, in sd")
@@ -230,6 +233,8 @@ def main():
         if a.early:      # everything read at or after the cutoff goes: feet are those at the cutoff, the rest is blanked
             D["S"][:, :4] = now; D["S"][:, 4:8] = np.nan
             D["mem"][:, [5, 6, 7, 8, 9, 11]] = np.nan      # these look up the contact point's depth and height
+            if a.cut_file:
+                z = np.load(a.cut_file); assert float(z["cut"]) == a.move_cut and (z["frame"] == D["x"].frame.to_numpy()).all(); D["air"] = z["feats"]
         D["mv"] = ft if a.move == "feet" else np.concatenate([ft, ps], 1)
         print(f"movement seen: feet {np.isfinite(ft).mean():.3f}, joints {np.isfinite(ps).mean():.3f}", flush=True)
     hit = q.hit.to_numpy()
@@ -248,6 +253,10 @@ def main():
         Sq = ns(np.where((hit >= 0)[:, None], D["S"][np.maximum(hit, 0)], np.nan))
         prev = np.where((hit >= 0) & (q.n_hist > 0) & (not a.early), hit - 1, -1)
         Fp = nf(np.where(((prev >= 0) & D["usable"][prev])[:, None], D["F"][prev], np.nan))
+
+        if "air" in D:
+            trh = D["x"].match.isin(set(D["match"][tr])).to_numpy()
+            Fp = Norm(D["air"][trh])(np.where((hit >= 0)[:, None], D["air"][np.maximum(hit, 0)], np.nan))
 
         def inp(r, fl):
             return np.concatenate([nf(fl), Sq[r], Fp[r]], 1)

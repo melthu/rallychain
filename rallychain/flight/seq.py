@@ -100,6 +100,14 @@ def hits_table(x: pd.DataFrame) -> pd.DataFrame:
     return x
 
 
+def label_rate(x):
+    """Label frames per second of each match, from the flight durations (frames to next hit / seconds)."""
+    gap = x.groupby("rally_id").frame.diff(-1).abs()
+    r = (gap / (x.f3_dur - 1 / 30)).where((x.f3_dur > 0.8) & (x.f3_dur < 1.8))
+    x["fps"] = x.match.map(r.groupby(x.match).median())
+    return x
+
+
 def queries(lab: pd.DataFrame, x: pd.DataFrame) -> pd.DataFrame:
     """One row per target: lab_idx, rally_id, hit (row of x, or -1), n_hist (hits before it), first row of the rally."""
     xg = {k: g.index.to_numpy() for k, g in x.groupby("rally_id", sort=False)}
@@ -164,10 +172,7 @@ def build(lab: pd.DataFrame, x: pd.DataFrame):
     hits: S (H,10) state at each hit, F (H,6) flight, usable (H,), start (H,) first row of its rally
     targets: q DataFrame, y, land (N,2) label landing in the hitter's frame (u, depth past the net), miss state."""
     x = hits_table(x)
-    # frame rate per match: from the flight durations (frames to next hit / seconds); exact up to one frame
-    gap = x.groupby("rally_id").frame.diff(-1).abs()
-    r = (gap / (x.f3_dur - 1 / 30)).where((x.f3_dur > 0.8) & (x.f3_dur < 1.8))
-    x["fps"] = x.match.map(r.groupby(x.match).median())
+    x = label_rate(x)
     X = {c: x[c].to_numpy() for c in ["me_u", "me_d", "op_u", "op_d", "side", "frame", "end_x", "end_past", "end_z", "fps"]}
     start = x.groupby("rally_id", sort=False).rally_id.transform(lambda g: g.index[0]).astype(int).to_numpy()
     S = np.stack([_state(X, k, start[k]) for k in range(len(x))])
