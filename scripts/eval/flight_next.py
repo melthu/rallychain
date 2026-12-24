@@ -27,6 +27,7 @@ from rallychain.eval import ledger  # noqa: E402
 from rallychain.eval.models import _inner_es  # noqa: E402
 from rallychain.eval.scorers import check_gates, score_g1  # noqa: E402
 from rallychain.flight.model import FlightNet, Namer, Norm  # noqa: E402
+from rallychain.flight.movement import movement  # noqa: E402
 from rallychain.flight.seq import FLIGHT, STATE, build, flight_vec, simulate  # noqa: E402
 from rallychain.splits import N_FOLDS, assert_no_canary, assert_no_test  # noqa: E402
 from rallychain.xhat_gap import label_table  # noqa: E402
@@ -94,6 +95,8 @@ def fit_flight(D, seqs, tr, es, a, seed):
         S = np.concatenate([S] + lag, 1).astype(np.float32)
     if a.mem:
         S = np.concatenate([S, Norm(D["mem"][trh])(D["mem"])], 1)
+    if "mv" in D:
+        S = np.concatenate([S, np.clip(Norm(D["mv"][trh])(D["mv"]), -4, 4)], 1)
     blank = np.full((2, len(STATE)), np.nan); blank[:, 9] = [0, 1]
     bS = np.pad(ns(blank), ((0, 0), (0, S.shape[1] - 2 * len(STATE)))); bF = np.r_[nf(np.full((1, 6), np.nan))[0], 1].astype(np.float32)
     Y = torch.from_numpy(np.nan_to_num(np.clip(nf.z(D["F"]), -8, 8))[np.maximum(hit, 0)].astype(np.float32))
@@ -115,6 +118,8 @@ def fit_flight(D, seqs, tr, es, a, seed):
         o = net.lost(h.detach()); aux = Fn.binary_cross_entropy_with_logits(o[:, 0], (~gt).float())
         if (~gt).any():
             aux = aux + Fn.cross_entropy(o[~gt, 1:], y[t][~gt])
+        if a.name_w:   # shot names also shape the rally vector
+            aux = aux + a.name_w * Fn.cross_entropy(net.out_type(h), y[t])
         if a.probe:   # diagnostic: how much shot-name information the flight model's own vector carries
             aux = aux + Fn.cross_entropy(net.probe(h.detach()), y[t])
         return -a.wc * lc.mean() - ll.mean() + aux, -ll.mean().detach(), int(gt.sum())
@@ -200,8 +205,11 @@ def main():
     ap.add_argument("--d", type=int, default=144); ap.add_argument("--layers", type=int, default=3)
     ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--lr", type=float, default=1.5e-3)
     ap.add_argument("--batch", type=int, default=300, help="hits per batch"); ap.add_argument("--epochs", type=int, default=24)
-    ap.add_argument("--patience", type=int, default=4); ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--patience", type=int, default=8); ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--mem", action="store_true", help="add the hitter's flights in earlier rallies of this match")
+    ap.add_argument("--name-w", type=float, default=0.0, help="weight of a shot-name loss on the rally vector (0 = none)")
+    ap.add_argument("--move", choices=["feet", "pose"], help="add the last half second of movement before each hit")
+    ap.add_argument("--move-dir"); ap.add_argument("--move-cut", type=float, default=0.0, help="stop this many seconds before the hit")
     ap.add_argument("--probe", action="store_true")
     ap.add_argument("--bins", type=int, default=24, help="launch as bins per number, one after the other, instead of a mixture")
     ap.add_argument("--sig", type=float, default=0.05, help="narrowest spread of a mixture component, in sd")
@@ -213,7 +221,11 @@ def main():
     a = ap.parse_args(); torch.set_num_threads(a.threads); t0 = time.time()
     x = pd.read_csv(a.file); lab = label_table(a.split, x.match.unique())
     x = x[x.match.isin(set(lab.match))]; assert_no_test(lab.match); assert_no_canary(lab.match)
-    D = build(lab, x); q, y, fold = D["q"], D["y"], D["fold"]; hit = q.hit.to_numpy()
+    D = build(lab, x); q, y, fold = D["q"], D["y"], D["fold"]
+    if a.move:
+        ft, ps = movement(D["x"], a.move_dir, a.move_cut); D["mv"] = ft if a.move == "feet" else np.concatenate([ft, ps], 1)
+        print(f"movement seen: feet {np.isfinite(ft).mean():.3f}, joints {np.isfinite(ps).mean():.3f}", flush=True)
+    hit = q.hit.to_numpy()
     good = (hit >= 0) & D["usable"][np.maximum(hit, 0)]; seqs = sequences(D)
     assert sorted(np.concatenate([s[2] for s in seqs])) == list(range(len(q)))
     sfold = np.array([fold[s[2][0]] for s in seqs]); n = len(q)
@@ -277,7 +289,7 @@ def main():
                   oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()), xhat_file=os.path.basename(a.file),
                   extra={k: float(np.nanmean(v) if k in ("flight_nll", "name_nll", "p_lost") else np.nanmedian(v)) for k, v in R.items()} if not a.direct else {},
                   note="next 3D flight, sampled and named; input = 3D rally only (no shot types, players or scores). "
-                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
+                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "move", "move_cut", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
 
 
 if __name__ == "__main__":
