@@ -1,53 +1,55 @@
-"""One rally of perception/rally3d.build -> the JSON that viewer/index.html plays.
+"""Perception's rally files -> the files viewer/index.html plays.
 
-rally_json(match, r, cam, S, track, labels, title, clip) where
-  r       one entry of build()['rallies']
-  cam     dict(K, R, t) from perception/camera.calibrate (world: metres, x across from the camera's left sideline,
-          y from the far baseline to the near one, z up; pixels of the 1280x720 clip)
-  S       predicted strokes of the rally: clip frame index `i`, side, hitter, type
-  track   (n, 3) tracked shuttle u, v, visible for the rally's frames
-  labels  ShuttleSet strokes of the rally: frame (rally frame, float), hitter, type, x, y (landing, court metres), or None
+python viewer/export.py <in_dir> <titles.json> <site_dir>
+in_dir holds <name>.json + <name>.mp4 per rally; titles.json maps name -> title, in the order to list them.
 
-All frames in the output count from the rally's first frame, which is also frame 0 of the clip.
-Pose is a list of 17 COCO joints per player and frame in court metres, so a 3D pose model only has to replace
-`pose` and set pose_kind='3d'.
+Input JSON (metres: x across from the camera's left sideline, y from the far baseline to the near one, z up; every frame
+index counts from the rally's first frame, which is clip frame 0): match, set, rally, fps, n_frames, camera{K,R,t},
+flights[{hit_frame, side, hitter, type_pred, rms_px, P}], shuttleset[{hit_frame, shot, player, landing}],
+frames[{shuttle_px [u, v, visible], players [near, far] or null, each {feet, kp: 17 COCO joints or null}}].
+Pose is stood upright from 2D joints ('flat'); a 3D pose model fills the same `kp` and sets "pose_kind": "3d".
 
-The page also needs, beside index.html: rallies.json ([{title, data}]), the JSON and clip files it names, and
-three.min.js + OrbitControls.js from three@0.128.0 (build/, examples/js/controls/). Clips are broadcast footage:
-they stay out of this repository."""
-import numpy as np
+The page also needs three.min.js and OrbitControls.js from three@0.128.0 beside it. Clips are broadcast footage: they stay
+out of this repository."""
+import json, os, shutil, sys
 
-SS_WINDOW = 8   # a ShuttleSet stroke belongs to a predicted hit within this many frames, same player
+SS_WINDOW = 8   # a ShuttleSet shot belongs to a detected hit by the same player within this many frames
 
 
-def _r(a, k=3):
-    return None if a is None or not np.all(np.isfinite(a)) else [round(float(v), k) for v in a]
+def match_shots(flights, labels):
+    """Closest pairs first. Returns {flight index: label index}."""
+    pairs = sorted((abs(f['hit_frame'] - s['hit_frame']), i, j) for i, f in enumerate(flights) for j, s in enumerate(labels)
+                   if f['hitter'] == s['player'])
+    out = {}
+    for d, i, j in pairs:
+        if d <= SS_WINDOW and i not in out and j not in out.values():
+            out[i] = j
+    return out
 
 
-def rally_json(match, r, cam, S, track, labels, title, clip, pose_kind='flat'):
-    f0, n = r['start'], len(r['frames'])
-    st = {int(s.i) - f0: s for s in S.itertuples()}
-    flights, used = [], set()
-    for fl in r['flights']:
-        a = fl['i0'] - f0
-        s = st.get(a) or st[min(st, key=lambda k: abs(k - a))]
-        ss = None
-        if labels is not None:
-            c = [(abs(l.frame - a), j, l) for j, l in enumerate(labels.itertuples()) if j not in used and l.hitter == s.hitter]
-            if c and min(c, key=lambda q: q[:2])[0] <= SS_WINDOW:
-                _, j, l = min(c, key=lambda q: q[:2])
-                used.add(j)
-                ss = dict(frame=round(float(l.frame), 1), type=l.type, land=_r((l.x, l.y)), last=j == len(labels) - 1)
-        flights.append(dict(f=a, side=fl['side'], hitter=s.hitter, type=s.type, rms=round(float(fl['rms_px']), 1),
-                            P=[_r(p) for p in fl['P']], ss=ss))
-    pose = {}
-    for k, side in enumerate(('near', 'far')):
-        pose[side] = [None if fr['players'][k] is None else dict(feet=_r(fr['players'][k]['feet']),
-                      j=[_r(q, 2) if q is not None else None for q in fr['players'][k]['kp']]) for fr in r['frames']]
-    names = {side: next((f['hitter'] for f in flights if f['side'] == side), side) for side in ('near', 'far')}
-    return dict(match=match, title=title, set=r['set'], rally=r['rally'], fps=r['fps'], n=n, clip=clip,
-                cam=dict(K=np.asarray(cam['K']).tolist(), R=np.asarray(cam['R']).tolist(), t=np.asarray(cam['t']).tolist()),
-                names=names, hits=[h - f0 for h in r['hits']], flights=flights, pose_kind=pose_kind, pose=pose,
-                track=[_r(t[:2], 1) if t[2] > 0 else None for t in track],
-                ss_missing=[] if labels is None else [dict(frame=round(float(l.frame), 1), hitter=l.hitter, type=l.type)
-                                                      for j, l in enumerate(labels.itertuples()) if j not in used])
+def convert(J, title, clip):
+    L = J['shuttleset']
+    m = match_shots(J['flights'], L)
+    ss = lambda s: dict(frame=s['hit_frame'], type=s['shot'], hitter=s['player'], land=s['landing'])
+    pose = {side: [fr['players'][k] and dict(feet=fr['players'][k]['feet'], j=fr['players'][k]['kp']) for fr in J['frames']]
+            for k, side in enumerate(('near', 'far'))}
+    return dict(match=J['match'], title=title, set=J['set'], rally=J['rally'], fps=J['fps'], n=J['n_frames'], clip=clip,
+                cam={k: J['camera'][k] for k in 'KRt'}, pose_kind=J.get('pose_kind', 'flat'), pose=pose,
+                track=[fr['shuttle_px'][:2] if fr['shuttle_px'][2] else None for fr in J['frames']],
+                flights=[dict(f=f['hit_frame'], side=f['side'], hitter=f['hitter'], type=f['type_pred'], rms=f['rms_px'],
+                              P=f['P'], ss=ss(L[m[i]]) if i in m else None) for i, f in enumerate(J['flights'])],
+                missed=[ss(s) for j, s in enumerate(L) if j not in m.values()])
+
+
+if __name__ == '__main__':
+    src, titles, site = sys.argv[1:4]
+    for d in ('data', 'clips'):
+        os.makedirs(f'{site}/{d}', exist_ok=True)
+    index = []
+    for name, title in json.load(open(titles)).items():
+        out = convert(json.load(open(f'{src}/{name}.json')), title, f'clips/{name}.mp4')
+        json.dump(out, open(f'{site}/data/{name}.json', 'w'), separators=(',', ':'))
+        shutil.copyfile(f'{src}/{name}.mp4', f'{site}/clips/{name}.mp4')
+        index.append(dict(title=title, data=f'data/{name}.json'))
+        print(title, '|', len(out['flights']), 'shots,', sum(f['ss'] is None for f in out['flights']), 'not in ShuttleSet,', len(out['missed']), 'missed')
+    json.dump(index, open(f'{site}/rallies.json', 'w'), indent=1)

@@ -36,6 +36,8 @@ input[type=checkbox]{width:16px;height:16px;accent-color:var(--ink);margin:0}
 #tl i{position:absolute;top:0;bottom:0;border-left:1px solid var(--bg);border-top:4px solid;padding:7px 0 0 6px;font-style:normal;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #tl i.on{background:color-mix(in srgb,currentColor 14%,transparent)}#tl i b{font-weight:400;color:var(--ink)}
 #tl i.bad b::after{content:" !";color:var(--err);font-weight:700}
+#tl i.thin{padding-left:0;text-align:center;text-overflow:clip}#tl i.thin b{font-size:0}#tl i.thin.bad b::after{font-size:13px}
+#tl u{position:absolute;bottom:0;width:9px;height:9px;margin-left:-4px;background:var(--err);transform:rotate(45deg) scale(.8)}
 #ph{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink);pointer-events:none}
 #time{font-variant-numeric:tabular-nums;color:var(--mute);margin-left:auto}
 .near{color:var(--near)}.far{color:var(--far)}
@@ -199,20 +201,21 @@ function measure(F,k){const P=F.P,e=P[P.length-1],m=F.m={contact:P[0][2],peak:Ma
   if(F.ss&&F.ss.land)m.land=Math.hypot(e[0]-F.ss.land[0],e[1]-F.ss.land[1]);
   const w=m.why;if(m.contact>LIM.high)w.push('contact too high');if(!m.last&&m.net===null)w.push('never crosses the net');if(!m.last&&m.net!==null&&m.net<-LIM.net)w.push('passes below the net tape');
   if(m.land>LIM.land)w.push('landing far from ShuttleSet');if(e[0]<-LIM.out||e[0]>6.1+LIM.out||e[1]<-LIM.out||e[1]>13.4+LIM.out)w.push('ends far outside the court');
-  if(F.rms>LIM.rms)w.push('does not match the video');if(m.tr<LIM.tracked)w.push('shuttle mostly not tracked');if(F.ss&&F.ss.type!==F.type)m.type=1}
+  if(F.rms>LIM.rms)w.push('does not match the video');if(m.tr<LIM.tracked)w.push('shuttle mostly not tracked');if(!F.ss)w.push('hit not in ShuttleSet');else if(F.ss.type!==F.type)m.type=1}
 function table(){const tb=$('tb');tb.replaceChildren(...R.flights.map((F,k)=>{const m=F.m,tr=document.createElement('tr'),c=(t,cl)=>{const d=document.createElement('td');d.textContent=t;if(cl)d.className=cl;tr.append(d)},n=(v,bad)=>c(v==null?'–':(Math.abs(v)<.05?0:v).toFixed(1),bad?'e':'');
   c(k+1,'l');c(F.hitter,'l '+F.side);c(F.type,'l');c(F.ss?F.ss.type:'–','l'+(m.type?' e':''));n(m.contact,m.contact>LIM.high);n(m.peak);n(m.net,!m.last&&m.net!==null&&m.net<-LIM.net);n(m.land,m.land>LIM.land);c(F.rms.toFixed(0),F.rms>LIM.rms?'e':'');c(Math.round(m.tr*100)+'%',m.tr<LIM.tracked?'e':'');c(m.why.join(', '),'l why');
   tr.onclick=()=>goShot(k);return tr}))}
 function caption(){const flat=R.pose_kind!=='3d',el=$('cap');el.replaceChildren();const b=document.createElement('b');b.textContent='Reading the 3D. ';
   el.append(b,`The line is thick where the tracker saw the shuttle and thin where physics filled the gap. × is ShuttleSet’s landing: for a returned shot, the spot where the opponent met the shuttle. The red line on the floor is the distance from it. On the video, the white ring is the 3D shuttle and the red + is the tracked one; they can agree while the depth is wrong, because every point on the camera sight line looks the same to the broadcast camera. `
   +(flat?'Players are approximate: their 2D joints are stood upright at the feet, so arms and legs have no real depth. ':'')
-  +`“Worth a look” marks a shot whose contact is above ${LIM.high} m, passes below the net tape, ends over ${LIM.land} m from ShuttleSet’s landing or over ${LIM.out} m outside the court, sits over ${LIM.rms} px off the video, or is tracked in under half its frames.`)}
+  +`“Worth a look” marks a shot whose contact is above ${LIM.high} m, passes below the net tape, ends over ${LIM.land} m from ShuttleSet’s landing or over ${LIM.out} m outside the court, sits over ${LIM.rms} px off the video, is tracked in under half its frames, or has no ShuttleSet hit within 8 frames. `+(R.missed&&R.missed.length?`A red diamond on the timeline is a ShuttleSet hit the 3D missed (${R.missed.map(s=>s.type).join(', ')}).`:''))}
 // ---------- time ----------
-function segs(){const n=R.n-1;$('segs').replaceChildren(...R.flights.map((F,k)=>{const i=document.createElement('i'),b=document.createElement('b'),e=k+1<R.flights.length?R.flights[k+1].f:Math.min(n,F.f+F.P.length-1);b.textContent=F.type;i.append(b);i.title=`${k+1}. ${F.hitter}, ${F.type}`;i.className=F.side+(F.m.why.length?' bad':'');i.style.left=F.f/n*100+'%';i.style.width=Math.max(.3,(e-F.f)/n*100)+'%';return i}))}
+function segs(){const n=R.n-1;$('segs').replaceChildren(...R.flights.map((F,k)=>{const i=document.createElement('i'),b=document.createElement('b'),e=k+1<R.flights.length?R.flights[k+1].f:Math.min(n,F.f+F.P.length-1);b.textContent=F.type;i.append(b);i.title=`${k+1}. ${F.hitter}, ${F.type}`;i.className=F.side+(F.m.why.length?' bad':'');i.style.left=F.f/n*100+'%';i.style.width=Math.max(.3,(e-F.f)/n*100)+'%';return i}),...(R.missed||[]).map(s=>{const i=document.createElement('u');i.style.left=s.frame/n*100+'%';i.title=`Missed: ${s.hitter}, ${s.type}`;return i}));narrow()}
+function narrow(){for(const i of $('segs').children)if(i.tagName==='I')i.classList.toggle('thin',i.offsetWidth<46)}
 function show(i,seek=true){f=Math.max(0,Math.min(R.n-1,Math.round(i)));const k=Math.max(0,flightAt(f));if(k!==cur){cur=k;rebuild();mark()}
-  $('ph').style.left=f/(R.n-1)*100+'%';$('time').textContent=`Shot ${cur+1} of ${R.flights.length}   ${(f/R.fps).toFixed(2)} s   frame ${f}`;
+  $('ph').style.left=f/(R.n-1)*100+'%';$('time').textContent=`Shot ${cur+1} of ${R.flights.length}, ${R.flights[cur].type}   ${(f/R.fps).toFixed(2)} s   frame ${f}`;
   const tl=$('tl');tl.setAttribute('aria-valuemin',0);tl.setAttribute('aria-valuemax',R.n-1);tl.setAttribute('aria-valuenow',f);if(seek)seekV();dirty=true}
-function mark(){[...$('segs').children].forEach((e,i)=>e.classList.toggle('on',i===cur));[...$('tb').children].forEach((e,i)=>e.classList.toggle('on',i===cur))}
+function mark(){[...$('segs').querySelectorAll('i')].forEach((e,i)=>e.classList.toggle('on',i===cur));[...$('tb').children].forEach((e,i)=>e.classList.toggle('on',i===cur))}
 let want=null;function seekV(){if(!hasV())return;want=(f+.5)/R.fps;if(!vid.seeking&&vid.readyState>0){vid.currentTime=want;want=null}}
 for(const e of['seeked','loadedmetadata'])vid.addEventListener(e,()=>{if(want!==null){vid.currentTime=want;want=null}});   // Safari drops a seek made before the metadata is in
 // While playing, the 3D follows the frame the browser has just put on screen. currentTime is only the fallback: it runs ahead of the picture on phones.
@@ -251,7 +254,7 @@ $('prevR').onclick=()=>load(ri-1);$('nextR').onclick=()=>load(ri+1);$('rally').o
 addEventListener('keydown',e=>{if(!R||/SELECT|INPUT/.test(e.target.tagName)&&e.key!==' '||e.metaKey||e.ctrlKey||e.altKey)return;const a={' ':()=>$('play').click(),ArrowLeft:()=>$('pf').click(),ArrowRight:()=>$('nf').click(),ArrowUp:()=>$('ps').click(),ArrowDown:()=>$('ns').click()}[e.key];if(!a||(e.key===' '&&e.target.tagName==='INPUT'))return;e.preventDefault();if(e.key===' '&&document.activeElement.tagName==='BUTTON')document.activeElement.blur();a()});
 function theme(){for(const n of['air','mat','line','net','truth','near','far','err'])C[n]=col(n);court();actors();if(R)rebuild();dirty=true}
 matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme);const mo=new MutationObserver(theme);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
-const ro=new ResizeObserver(()=>{const p=$('three');ren.setSize(p.clientWidth,p.clientHeight,false);cam.aspect=p.clientWidth/p.clientHeight;cam.updateProjectionMatrix();if(R&&view)setView(view,true);dirty=true});ro.observe($('three'));
+const ro=new ResizeObserver(()=>{const p=$('three');ren.setSize(p.clientWidth,p.clientHeight,false);cam.aspect=p.clientWidth/p.clientHeight;cam.updateProjectionMatrix();if(R){narrow();if(view)setView(view,true)}dirty=true});ro.observe($('three'));
 theme();
 (async()=>{try{list=await(await fetch('rallies.json')).json();$('rally').replaceChildren(...list.map((r,i)=>{const o=document.createElement('option');o.value=i;o.textContent=r.title;return o}));await load(0)}catch(e){$('msg').textContent='The rally list could not be loaded. '+e.message}requestAnimationFrame(tick)})();
 self.viewer={show,draw,setView,get R(){return R},goShot};
