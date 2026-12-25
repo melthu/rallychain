@@ -5,6 +5,7 @@ when there is a next hit, ends at the receiver's hit point. Used as type/landing
 feats(match, F, S) -> DataFrame aligned with S (needs columns i, seg, side; sorted by seg, i)."""
 import os, pickle, numpy as np, pandas as pd
 import camera, physics, framefeat
+ANKLE_PX = None   # (near, far) share of box height to move the ankle pixel down (see rally3d.ANKLE_PX)
 G, VT = physics.G, physics.VT
 NMAX = 90
 # contact fix (on unless RC_F3FIX=0), same as the adopted 3D rally: contact plane through the hitter's front ankle, contact at least
@@ -100,10 +101,10 @@ _ctx = {}
 def _context(m):
     if m not in _ctx:
         W = f'{framefeat.WORK}/{m}'; H = np.load(f'{W}/H.npy'); cam = camera.calibrate(H)
-        Pz = np.load(f'{W}/pose.npz'); feet = Pz['feet']; kp = Pz['kp']
+        Pz = np.load(f'{W}/pose.npz'); feet = Pz['feet']; kp = Pz['kp']; box = Pz['box'] if 'box' in Pz else None
         fps = float(open(f'{W}/fps.txt').read().split()[0])
         raw = pd.read_csv(f'{W}/rallies_ball.csv')
-        _ctx[m] = dict(H=H, kp=kp, cam=cam, feet=feet, dt=1 / fps, fps=fps, rx=raw.X.values.astype(float), ry=raw.Y.values.astype(float),
+        _ctx[m] = dict(H=H, kp=kp, box=box, cam=cam, feet=feet, dt=1 / fps, fps=fps, rx=raw.X.values.astype(float), ry=raw.Y.values.astype(float),
                        rv=raw.Visibility.values > 0)
     return _ctx[m]
 
@@ -119,6 +120,9 @@ def _front_m(C, i, side, fm_):
     if not FIX: return fm_
     a = C['kp'][i, 0 if side == 'near' else 1, 15:17]
     if (a[:, 2] < 0.3).any(): return fm_
+    if ANKLE_PX is not None and C.get('box') is not None:   # same image-space ankle shift as rally3d.ANKLE_PX
+        sl_ = 0 if side == 'near' else 1; bh = C['box'][i, sl_, 3] - C['box'][i, sl_, 1]
+        if np.isfinite(bh): a = a.copy(); a[:, 1] += ANKLE_PX[sl_] * bh
     q = (C['H'] @ np.c_[a[:, :2], np.ones(2)].T).T; g = np.c_[(q[:, 0] / q[:, 2] - 25) / camera.U, (q[:, 1] / q[:, 2] - 150) / camera.U]
     j = np.argmin(np.abs(g[:, 1] - 6.7)); ok = np.linalg.norm(g[j] - fm_) < 1.5 and (g[j, 1] - 6.7) * (fm_[1] - 6.7) > 0 and abs(g[j, 1] - 6.7) > 0.3
     return g[j] if ok else fm_
