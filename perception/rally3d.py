@@ -107,6 +107,9 @@ def build(match, S, rallies=None, pose_stride=1):
                 p_end[2] = np.clip(p_end[2], 0.05, 3.5)
             if p_end is None and land_m is not None and np.all(np.abs(land_m[:2] - [3.05, 6.7]) < [5, 9]): p_end = land_m
             if v.sum() < 3: continue
+            if p_end is not None and not np.isfinite(p_end).all(): p_end = None
+            if not np.isfinite(p_hit).all():   # no usable start point (e.g. no feet and no shuttle pixel at the hit): skip this flight
+                print('rally3d: skipped flight, start point not finite', match, s, r, k, p_hit, flush=True); prev_end = None; continue
             if LAST_V2 and i1 is None:
                 ft = physics.fit_last(cam, uv, v, dt, p_hit)
                 if ft['S'][-1] < 2:   # track ends in the air: carry on by the same model until it is at rest (at most 2.5 s more)
