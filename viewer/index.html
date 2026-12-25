@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>3D rally viewer</title>
+<meta name="claude:search" content="Interactive viewer for badminton rallies rebuilt in 3D from match video. The match clip plays in sync beside a court you can orbit, with the shuttle path, hits, shot names and ShuttleSet landing marks. Used to spot depth mistakes shot by shot, with play, scrub, slow motion and a table of checks for each shot.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#191919);--ink:light-dark(#1a1a1a,#eeeeea);--mute:light-dark(#666,#a5a5a0);--rule:light-dark(#d0d0d0,#4a4a48);
+--soft:light-dark(#f2f2ef,#242423);--near:light-dark(#2e6ca4,#5e9ad3);--far:light-dark(#a87408,#d9a63c);--err:light-dark(#c8502f,#e07a5a);
+--air:light-dark(#e9e9e5,#121212);--mat:light-dark(#d9ddd8,#2a2e2c);--line:light-dark(#fff,#8f9490);--net:light-dark(#4a4a4a,#c8c8c4);--truth:light-dark(#1a1a1a,#fff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 Helvetica,Arial,sans-serif;overflow-x:clip}
+main{max-width:1720px;margin:0 auto;padding:14px 20px 40px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:12px}
+#ver{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin:0 0 12px}#grp{margin:0;color:var(--mute);flex:1 1 320px}
+h1{font-size:20px;margin:0 auto 0 0;font-weight:700}
+button,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--rule);height:36px;padding:0 11px;border-radius:0;cursor:pointer}
+select{max-width:100%;font-size:16px}
+button:hover{background:var(--soft)}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+:focus-visible{outline:2px solid var(--near);outline-offset:2px}
+.seg{display:flex;flex-wrap:wrap;padding-left:1px}.seg>*{margin:0 0 -1px -1px;white-space:nowrap}header .seg{flex-wrap:nowrap}.seg button[aria-pressed=true]{position:relative}
+#stage{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.pane{position:relative;background:var(--air);aspect-ratio:16/9;overflow:hidden}
+.pane>video,.pane>canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ov{pointer-events:none}#gl{touch-action:none;cursor:grab}#gl:active{cursor:grabbing}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#labels span{position:absolute;left:0;top:0;white-space:nowrap;font-size:13px;text-shadow:0 0 3px var(--air),0 0 3px var(--air),0 0 3px var(--air)}
+#novid{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute)}
+[hidden]{display:none!important}
+.row{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-top:10px}
+label.t{display:inline-flex;align-items:center;gap:6px;min-height:36px;cursor:pointer}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--ink);margin:0}
+#tl{position:relative;height:46px;margin-top:12px;background:var(--soft);touch-action:none;cursor:pointer;user-select:none}
+#tl i{position:absolute;top:0;bottom:0;border-left:1px solid var(--bg);border-top:4px solid;padding:7px 0 0 6px;font-style:normal;font-size:13px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#tl i.on{background:color-mix(in srgb,currentColor 14%,transparent)}#tl i b{font-weight:400;color:var(--ink)}
+#tl i.bad b::after{content:" !";color:var(--err);font-weight:700}
+#tl i.thin{padding-left:0;text-align:center;text-overflow:clip}#tl i.thin b{font-size:0}#tl i.thin.bad b::after{font-size:13px}
+#tl u{position:absolute;bottom:0;width:9px;height:9px;margin-left:-4px;background:var(--err);transform:rotate(45deg) scale(.8)}
+#ph{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--ink);pointer-events:none}
+#time{font-variant-numeric:tabular-nums;color:var(--mute);margin-left:auto}
+.near{color:var(--near)}.far{color:var(--far)}
+.scroll{overflow-x:auto;margin-top:18px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th{font-weight:400;color:var(--mute);text-align:right;border-bottom:1px solid var(--ink);padding:5px 12px 5px 0;vertical-align:bottom}
+td{text-align:right;padding:6px 12px 6px 0;border-bottom:1px solid var(--rule);white-space:nowrap}
+th.l,td.l{text-align:left}td.why{white-space:normal;color:var(--err);min-width:190px}td.e{color:var(--err);font-weight:700}
+tbody tr{cursor:pointer}tbody tr:hover,tbody tr.on{background:var(--soft)}
+.cap{max-width:900px;margin:16px 0 0;font-size:15px;line-height:1.5}
+#msg{color:var(--err)}
+@media(max-width:860px){main{padding:12px 16px 32px}#stage{grid-template-columns:minmax(0,1fr)}#three{aspect-ratio:4/3}}
+@media(pointer:coarse){button,select,label.t{height:44px;min-height:44px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>3D rally viewer</h1>
+<div class="seg"><button id="prevR" aria-label="Previous rally">‹</button><select id="rally" aria-label="Rally"></select><button id="nextR" aria-label="Next rally">›</button></div></header>
+<div id="ver"><div class="seg" id="which" role="group" aria-label="Version of the 3D"></div><p id="grp"></p></div>
+<div id="msg" role="status">Loading…</div>
+<div id="stage">
+ <div class="pane"><div id="novid" hidden>No clip for this rally yet</div><video id="vid" muted playsinline preload="auto"></video><canvas id="ov"></canvas></div>
+ <div class="pane" id="three"><canvas id="gl" aria-label="3D court. Drag to orbit, scroll to zoom."></canvas><div id="labels"></div></div>
+</div>
+<div id="tl" role="slider" tabindex="0" aria-label="Time in the rally"><div id="segs"></div><div id="ph"></div></div>
+<div class="row">
+ <div class="seg"><button id="ps" title="Previous shot (up arrow)">‹ Shot</button><button id="pf" title="Back one frame (left arrow)">‹ Frame</button><button id="play" title="Space" style="width:76px">Play</button><button id="nf" title="Forward one frame (right arrow)">Frame ›</button><button id="ns" title="Next shot (down arrow)">Shot ›</button></div>
+ <div class="seg" id="speed" role="group" aria-label="Speed"></div>
+ <label class="t"><input type="checkbox" id="loop">Loop this shot</label>
+ <span id="time"></span>
+</div>
+<div class="row">
+ <div class="seg" id="views" role="group" aria-label="3D view"></div>
+ <div class="seg" id="paths" role="group" aria-label="Shuttle paths shown"></div>
+ <label class="t"><input type="checkbox" id="drop" checked>Height lines</label>
+ <label class="t"><input type="checkbox" id="sight">Camera sight line</label>
+ <label class="t"><input type="checkbox" id="body" checked>Players</label>
+ <label class="t"><input type="checkbox" id="over" checked>3D drawn on the video</label>
+ <label class="t"><input type="checkbox" id="lines" checked>Fitted court on the video</label>
+</div>
+<div class="scroll"><table><thead><tr><th class="l">#</th><th class="l">Player</th><th class="l">Shot</th><th class="l">ShuttleSet shot</th><th>Contact<br>height, m</th><th>Peak<br>height, m</th><th>Above the<br>net tape, m</th><th>Off ShuttleSet<br>landing, m</th><th>Off the<br>video, px</th><th>Frames<br>tracked</th><th class="l">Worth a look</th></tr></thead><tbody id="tb"></tbody></table></div>
+<p class="cap" id="cap"></p>
+</main>
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+<script>
+{
+// World: metres. Data x = across from the camera's left sideline, y = far baseline (0) to near baseline (13.4), z = up.
+// Three: X = x - 3.05, Y = z, Z = y - 6.7, so the default view faces the same way as the footage.
+const $=i=>document.getElementById(i), T=THREE, v3=p=>new T.Vector3(p[0]-3.05,p[2]||0,p[1]-6.7);
+const NET=6.7, netH=x=>1.524+.026*Math.min(1,Math.abs(x-3.05)/3.05);
+const LIM={net:.05,rms:10,land:1.5,out:1.5,high:3.2,tracked:.5};   // "Worth a look" thresholds, repeated in the caption
+const BONES=[[5,7],[7,9],[6,8],[8,10],[5,6],[5,11],[6,12],[11,12],[11,13],[13,15],[12,14],[14,16]];
+let R=null, both={}, which='after', list=[], ri=0, f=0, cur=0, playing=false, speed=.5, path='shot', view='Broadcast', dirty=true, C={};
+const vid=$('vid'), hasV=()=>!!(R&&R.clip);
+
+// ---------- 3D scene ----------
+const ren=new T.WebGLRenderer({canvas:$('gl'),antialias:true}); ren.setPixelRatio(Math.min(2,devicePixelRatio));
+const scene=new T.Scene(), cam=new T.PerspectiveCamera(20,16/9,.5,300), ctl=new T.OrbitControls(cam,$('gl'));
+ctl.minDistance=3; ctl.maxDistance=90; ctl.maxPolarAngle=Math.PI/2; ctl.addEventListener('change',()=>dirty=true);
+ctl.addEventListener('start',()=>{tween=null;setView(null)});
+scene.add(new T.HemisphereLight(0xffffff,0x999999,.85)); {const s=new T.DirectionalLight(0xffffff,.45);s.position.set(-4,12,6);scene.add(s)}
+const G={court:new T.Group(),paths:new T.Group(),marks:new T.Group(),live:new T.Group()}; Object.values(G).forEach(g=>scene.add(g));
+const col=n=>{const c=document.createElement('canvas').getContext('2d');$('msg').style.color=`var(--${n})`;const s=getComputedStyle($('msg')).color;$('msg').style.color='';c.fillStyle=s;return c.fillStyle};
+function clear(g){while(g.children.length){const o=g.children.pop();o.traverse(q=>{q.geometry&&q.geometry.dispose();q.material&&q.material.dispose()})}}
+const mat=(c,o=1,x={})=>new T.MeshBasicMaterial({color:c,transparent:o<1,opacity:o,side:T.DoubleSide,depthWrite:o>=1,...x});
+function court(){
+  clear(G.court); scene.background=new T.Color(C.air);
+  const rect=(x0,x1,y0,y1,z,c)=>{const m=new T.Mesh(new T.PlaneGeometry(x1-x0,y1-y0),mat(c));m.rotation.x=-Math.PI/2;m.position.copy(v3([(x0+x1)/2,(y0+y1)/2,z]));G.court.add(m)};
+  rect(-1.6,7.7,-2.2,15.6,-.02,C.mat);
+  const w=.05, h=(y,a=0,b=6.1)=>rect(a,b,y-w/2,y+w/2,0,C.line), s=(x,a=0,b=13.4)=>rect(x-w/2,x+w/2,a,b,0,C.line);
+  [0,.76,4.72,8.68,12.64,13.4].forEach(y=>h(y)); [0,.46,5.64,6.1].forEach(x=>s(x)); s(3.05,0,4.72); s(3.05,8.68,13.4);
+  const mesh=new T.Mesh(new T.PlaneGeometry(6.1,.76),mat(C.net,.22)); mesh.position.set(0,1.524-.38,0); G.court.add(mesh);
+  const tape=new T.Mesh(new T.BoxGeometry(6.1,.075,.03),mat(C.net,.95)); tape.position.set(0,1.524-.037,0); G.court.add(tape);
+  for(const x of[-3.05,3.05]){const p=new T.Mesh(new T.CylinderGeometry(.03,.03,1.55,10),mat(C.net));p.position.set(x,.775,0);G.court.add(p)}
+}
+function tube(pts,r,c,o){if(pts.length<2)return null;const cv=new T.CatmullRomCurve3(pts);const m=new T.Mesh(new T.TubeGeometry(cv,Math.min(200,pts.length*2),r,6),mat(c,o));return m}
+const add=(g,o)=>{o&&g.add(o);return o};
+function lines(pairs,c,o){const g=new T.BufferGeometry().setFromPoints(pairs);return new T.LineSegments(g,new T.LineBasicMaterial({color:c,transparent:true,opacity:o}))}
+function cross(p,c,s=.16,o=1){const g=new T.Group();for(const a of[1,-1]){const m=new T.Mesh(new T.PlaneGeometry(s*2,.05),mat(c,o,{depthTest:o<1}));m.rotation.set(-Math.PI/2,0,a*Math.PI/4);g.add(m)}g.position.copy(v3([p[0],p[1],.015]));return g}
+function drawFlight(k,strong){
+  const F=R.flights[k], c=C[F.side], P=F.P.map(v3), tr=F.P.map((_,i)=>!!R.track[F.f+i]);
+  // runs of frames where the tracker saw the shuttle (thick) and where physics filled in (thin)
+  for(let a=0;a<P.length-1;){let b=a+1;const t=tr[a]&&tr[b];while(b<P.length-1&&(tr[b]&&tr[b+1])===t)b++;add(G.paths,tube(P.slice(a,b+1),t?(strong?.035:.018):.01,c,strong?1:.45));a=b}
+  const h=new T.Mesh(new T.SphereGeometry(strong?.075:.05,14,10),mat(c,strong?1:.6)); h.position.copy(P[0]); G.paths.add(h);
+  if(strong&&$('drop').checked){const g=[],fl=[];P.forEach((p,i)=>{if(i%3==0||i==P.length-1)g.push(p,new T.Vector3(p.x,0,p.z));if(i)fl.push(new T.Vector3(P[i-1].x,.01,P[i-1].z),new T.Vector3(p.x,.01,p.z))});G.paths.add(lines(g,c,.38));G.paths.add(lines(fl,c,1))}
+  if(F.ss&&F.ss.land){G.marks.add(cross(F.ss.land,C.truth,strong?.2:.12,strong?1:.5));
+    if(strong){const e=F.P[F.P.length-1];G.marks.add(lines([v3([e[0],e[1],.02]),v3([F.ss.land[0],F.ss.land[1],.02])],C.err,1))}}
+}
+function rebuild(){clear(G.paths);clear(G.marks);if(!R)return;
+  R.flights.forEach((_,k)=>{if(k===cur)drawFlight(k,true);else if(path==='rally'||(path==='sofar'&&k<cur))drawFlight(k,false)});dirty=true}
+// players: limbs as cylinders between joints. Swap in a 3D pose by replacing `pose` in the JSON (same 17 joints, metres).
+const bodies={}, shuttle=new T.Group(); let sightL;
+function actors(){
+  clear(G.live);
+  for(const s of['near','far']){const m=new T.MeshLambertMaterial({color:C[s]}),b=BONES.concat([0]).map(()=>{const q=new T.Mesh(new T.CylinderGeometry(1,1,1,8),m);G.live.add(q);return q});
+    const hd=new T.Mesh(new T.SphereGeometry(.11,14,12),m), ring=new T.Mesh(new T.RingGeometry(.26,.31,28),mat(C[s]));ring.rotation.x=-Math.PI/2;G.live.add(hd,ring);bodies[s]={b,hd,ring}}
+  shuttle.children.length=0; const w=new T.MeshLambertMaterial({color:'#fff'}),k=new T.MeshLambertMaterial({color:'#222'});
+  const co=new T.Mesh(new T.CylinderGeometry(.03,.075,.15,12),w),ck=new T.Mesh(new T.SphereGeometry(.036,10,8),k);co.position.y=-.07;ck.position.y=.02;shuttle.add(co,ck);shuttle.scale.setScalar(1.7);G.live.add(shuttle);
+  sightL=lines([new T.Vector3,new T.Vector3],C.err,.9);sightL.frustumCulled=false;G.live.add(sightL)}
+const Y=new T.Vector3(0,1,0);
+function bone(m,a,b,r){m.visible=!!(a&&b);if(!m.visible)return;const d=b.clone().sub(a),L=d.length()||1e-3;m.position.copy(a).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(Y,d.divideScalar(L));m.scale.set(r,L,r)}
+function shuttleAt(i){const k=flightAt(i);if(k<0)return null;const F=R.flights[k],j=i-F.f;return j>=0&&j<F.P.length?{p:F.P[j],q:F.P[Math.min(j+1,F.P.length-1)],o:F.P[Math.max(0,j-1)],k}:null}
+const flightAt=i=>{let k=-1;R.flights.forEach((F,j)=>{if(F.f<=i)k=j});return k};
+function pose(){
+  for(const s of['near','far']){const B=bodies[s],p=$('body').checked?R.pose[s][f]:null,J=p?p.j.map(q=>q&&v3(q)):[];
+    BONES.forEach(([a,b],i)=>bone(B.b[i],J[a],J[b],.045));
+    const h=[0,3,4].map(i=>J[i]).filter(Boolean),hc=h.length?h.reduce((a,q)=>a.add(q),new T.Vector3).divideScalar(h.length):null;
+    B.hd.visible=!!hc;hc&&B.hd.position.copy(hc);bone(B.b[12],J[5]&&J[6]?J[5].clone().add(J[6]).multiplyScalar(.5):null,hc,.045);
+    B.ring.visible=!!p;p&&B.ring.position.copy(v3([p.feet[0],p.feet[1],.01]))}
+  const S=shuttleAt(f);shuttle.visible=!!S;sightL.visible=!!S&&$('sight').checked;
+  if(S){const p=v3(S.p),d=v3(S.q).sub(v3(S.o));shuttle.position.copy(p);if(d.length()>1e-4)shuttle.quaternion.setFromUnitVectors(Y,d.normalize());
+    const c=v3(R.C),u=p.clone().sub(c).normalize(),t=u.y<-1e-6?-c.y/u.y:60,a=sightL.geometry.attributes.position,e=c.clone().addScaledVector(u,Math.min(t,c.distanceTo(p)+12));a.setXYZ(0,c.x,c.y,c.z);a.setXYZ(1,e.x,e.y,e.z);a.needsUpdate=true}
+}
+// ---------- labels over the 3D ----------
+function labels(){const W=$('three').clientWidth,H=$('three').clientHeight,L=[];const F=R.flights[cur];
+  const put=(p,t,c,dx=10,dy=-20)=>{const q=p.clone().project(cam);if(q.z<1&&Math.abs(q.x)<1.05&&Math.abs(q.y)<1.05)L.push([(q.x+1)/2*W+dx,(1-q.y)/2*H+dy,t,c])};
+  if(F){put(v3(F.P[0]),F.type,`var(--${F.side})`);
+    if(F.ss&&F.ss.land)put(v3([F.ss.land[0],F.ss.land[1],0]),`ShuttleSet, ${F.m.land.toFixed(1)} m off`,'var(--truth)',12,4)}
+  const S=shuttleAt(f);if(S&&$('drop').checked&&f>F.f+2)put(v3(S.p),Math.max(0,S.p[2]).toFixed(1)+' m high','var(--ink)',12,-8);
+  put(new T.Vector3(0,0,-8.1),'far end','var(--mute)',-20,-8);put(new T.Vector3(0,0,8.1),'near end','var(--mute)',-24,-8);
+  const el=$('labels');while(el.children.length<L.length)el.appendChild(document.createElement('span'));while(el.children.length>L.length)el.lastChild.remove();
+  L.sort((a,b)=>a[1]-b[1]);L.forEach((l,i)=>{for(let j=0;j<i;j++)if(Math.abs(l[1]-L[j][1])<17&&Math.abs(l[0]-L[j][0])<110)l[1]=L[j][1]+17;const s=el.children[i];s.textContent=l[2];s.style.color=l[3];s.style.transform=`translate(${Math.max(4,Math.min(l[0],W-s.offsetWidth-4))}px,${l[1]}px)`})}
+// ---------- views ----------
+let tween=null;
+const BOX=[];for(const x of[-.4,6.5])for(const y of[-.6,14])for(const z of[0,3.2])BOX.push(v3([x,y,z]));
+function fit(dir,fov,tgt,box=BOX,n=4){const c=new T.PerspectiveCamera(fov,cam.aspect,.1,500);let a=4,b=200;for(let i=0;i<30;i++){const d=(a+b)/2;c.position.copy(tgt).addScaledVector(dir,d);c.lookAt(tgt);c.updateMatrixWorld();c.updateProjectionMatrix();
+  box.every(p=>{const q=p.clone().project(c);return Math.abs(q.x)<.94&&Math.abs(q.y)<.92&&q.z<1})?b=d:a=d}
+  if(n){const q=box.map(p=>p.clone().project(c)),mid=k=>(Math.max(...q.map(p=>p[k]))+Math.min(...q.map(p=>p[k])))/2,h=b*Math.tan(fov*Math.PI/360),e=c.matrixWorld.elements;   // centre the court, then fit again
+    return fit(dir,fov,tgt.clone().addScaledVector(new T.Vector3(e[0],e[1],e[2]),mid('x')*h*cam.aspect).addScaledVector(new T.Vector3(e[4],e[5],e[6]),mid('y')*h),box,n-1)}
+  return{pos:tgt.clone().addScaledVector(dir,b),tgt,fov}}
+const VIEWS={
+  Broadcast(){const A=both.after,K=A.cam.K,fwd=new T.Vector3(A.cam.R[2][0],A.cam.R[2][2],A.cam.R[2][1]).normalize(),c=v3(A.C),   // one camera for both versions, so a switch moves only what the fit moved
+   t=new T.Vector3(0,.8,0).sub(c).dot(fwd);
+    const hv=Math.atan(360/K[1][1]),hh=Math.atan(640/K[0][0]);return{pos:c,tgt:c.clone().addScaledVector(fwd,t),fov:2*Math.max(hv,Math.atan(Math.tan(hh)/cam.aspect))*180/Math.PI}},
+  Corner:()=>fit(new T.Vector3(-.75,.5,.8).normalize(),24,new T.Vector3(0,1,0),BOX.concat(peak())),
+  Side:()=>fit(new T.Vector3(-1,.02,0).normalize(),12,new T.Vector3(0,2,0),BOX.concat(peak())),
+  Top:()=>fit(new T.Vector3(0,1,.0005).normalize(),12,new T.Vector3(0,0,0),[v3([-.4,-1.9,0]),v3([6.5,15.3,0])]),
+  'Behind near player':()=>fit(new T.Vector3(0,.2,1).normalize(),42,new T.Vector3(0,1.2,0),BOX.concat(peak())),
+  'Behind far player':()=>fit(new T.Vector3(0,.2,-1).normalize(),42,new T.Vector3(0,1.2,0),BOX.concat(peak()))};
+const peak=()=>[v3([3,6.7,Math.max(3,...R.flights.map(F=>Math.min(12,F.m.peak)))])];
+function setView(n,now){view=n;[...$('views').children].forEach(b=>b.setAttribute('aria-pressed',b.textContent===n));if(!n||!R)return;
+  const to=VIEWS[n]();if(now||matchMedia('(prefers-reduced-motion:reduce)').matches){place(to);tween=null}
+  else{const o=cam.position.clone().sub(ctl.target);tween={t0:performance.now(),s0:new T.Spherical().setFromVector3(o),s1:new T.Spherical().setFromVector3(to.pos.clone().sub(to.tgt)),g0:ctl.target.clone(),f0:cam.fov,to};
+    let d=tween.s1.theta-tween.s0.theta;tween.s1.theta-=Math.round(d/(2*Math.PI))*2*Math.PI}}
+function place(v){cam.fov=v.fov;cam.position.copy(v.pos);ctl.target.copy(v.tgt);cam.updateProjectionMatrix();ctl.update();dirty=true}
+function step(now){if(!tween)return;const w=tween,u=Math.min(1,(now-w.t0)/600),e=u*u*(3-2*u),mix=(a,b)=>a+(b-a)*e;
+  if(u===1){place(w.to);tween=null;return}
+  // keep the court the same size on screen while the lens changes
+  const tn=x=>Math.tan(x*Math.PI/360),size=Math.exp(mix(Math.log(w.s0.radius*tn(w.f0)),Math.log(w.s1.radius*tn(w.to.fov)))),fov=mix(w.f0,w.to.fov);
+  const tgt=w.g0.clone().lerp(w.to.tgt,e);place({fov,tgt,pos:tgt.clone().add(new T.Vector3().setFromSpherical(new T.Spherical(size/tn(fov),mix(w.s0.phi,w.s1.phi),mix(w.s0.theta,w.s1.theta))))})}
+// ---------- 3D projected onto the video ----------
+function project(p){const{K,R:r,t}=R.cam,a=[0,1,2].map(i=>r[i][0]*p[0]+r[i][1]*p[1]+r[i][2]*p[2]+t[i]);return[K[0][0]*a[0]/a[2]+K[0][2],K[1][1]*a[1]/a[2]+K[1][2]]}
+function overlay(){const c=$('ov'),w=c.clientWidth,h=c.clientHeight,d=Math.min(2,devicePixelRatio);if(c.width!==w*d|0||c.height!==h*d|0){c.width=w*d;c.height=h*d}
+  const x=c.getContext('2d');x.setTransform(c.width/1280,0,0,c.height/720,0,0);x.clearRect(0,0,1280,720);
+  if($('lines').checked){x.strokeStyle='#ffd83d';x.lineWidth=1280/w;x.beginPath();const l=(...p)=>p.forEach((q,i)=>x[i?'lineTo':'moveTo'](...project(q)));
+    for(const y of[0,.76,4.72,8.68,12.64,13.4])l([0,y,0],[6.1,y,0]);for(const u of[0,.46,5.64,6.1])l([u,0,0],[u,13.4,0]);l([3.05,0,0],[3.05,4.72,0]);l([3.05,8.68,0],[3.05,13.4,0]);l([0,NET,1.55],[3.05,NET,1.524],[6.1,NET,1.55]);x.stroke()}
+  if(!$('over').checked)return;
+  const F=R.flights[cur],k=1280/w;if(F&&f>=F.f){x.strokeStyle='#fff';x.lineWidth=1.6*k;x.beginPath();F.P.slice(0,f-F.f+1).forEach((p,i)=>{const q=project(p);i?x.lineTo(...q):x.moveTo(...q)});x.stroke();
+    const S=shuttleAt(f);if(S){const q=project(S.p);x.beginPath();x.arc(q[0],q[1],8*k,0,7);x.stroke()}}
+  const q=R.track[f];if(q){x.strokeStyle='#ff5a36';x.lineWidth=1.6*k;const s=5*k;x.beginPath();x.moveTo(q[0]-s,q[1]);x.lineTo(q[0]+s,q[1]);x.moveTo(q[0],q[1]-s);x.lineTo(q[0],q[1]+s);x.stroke()}}
+// ---------- per-shot numbers ----------
+function measure(F,k){const P=F.P,e=P[P.length-1],m=F.m={contact:P[0][2],peak:Math.max(...P.map(p=>p[2])),net:null,land:null,why:[]};
+  for(let i=1;i<P.length;i++){const a=P[i-1],b=P[i];if((a[1]-NET)*(b[1]-NET)<=0&&a[1]!==b[1]){const t=(NET-a[1])/(b[1]-a[1]),x=a[0]+t*(b[0]-a[0]);m.net=a[2]+t*(b[2]-a[2])-netH(x);break}}
+  m.tr=P.filter((_,i)=>R.track[F.f+i]).length/P.length; m.last=k===R.flights.length-1;
+  if(F.ss&&F.ss.land)m.land=Math.hypot(e[0]-F.ss.land[0],e[1]-F.ss.land[1]);
+  const w=m.why;if(m.contact>LIM.high)w.push('contact too high');if(!m.last&&m.net===null)w.push('never crosses the net');if(!m.last&&m.net!==null&&m.net<-LIM.net)w.push('passes below the net tape');
+  if(m.land>LIM.land)w.push('landing far from ShuttleSet');if(e[0]<-LIM.out||e[0]>6.1+LIM.out||e[1]<-LIM.out||e[1]>13.4+LIM.out)w.push('ends far outside the court');
+  if(F.rms>LIM.rms)w.push('does not match the video');if(m.tr<LIM.tracked)w.push('shuttle mostly not tracked');if(!F.ss)w.push('hit not in ShuttleSet');else{if(F.ss.hitter!==F.hitter)w.push('wrong player, says ShuttleSet');if(F.ss.type!==F.type)m.type=1}}
+function table(){const tb=$('tb');tb.replaceChildren(...R.flights.map((F,k)=>{const m=F.m,tr=document.createElement('tr'),c=(t,cl)=>{const d=document.createElement('td');d.textContent=t;if(cl)d.className=cl;tr.append(d)},n=(v,bad)=>c(v==null?'–':(Math.abs(v)<.05?0:v).toFixed(1),bad?'e':'');
+  c(k+1,'l');c(F.hitter,'l '+F.side);c(F.type,'l');c(F.ss?F.ss.type:'–','l'+(m.type?' e':''));n(m.contact,m.contact>LIM.high);n(m.peak);n(m.net,!m.last&&m.net!==null&&m.net<-LIM.net);n(m.land,m.land>LIM.land);c(F.rms.toFixed(0),F.rms>LIM.rms?'e':'');c(Math.round(m.tr*100)+'%',m.tr<LIM.tracked?'e':'');c(m.why.join(', '),'l why');
+  tr.onclick=()=>goShot(k);return tr}))}
+function caption(){const flat=R.pose_kind!=='3d',el=$('cap');el.replaceChildren();const b=document.createElement('b');b.textContent='Reading the 3D. ';
+  el.append(b,`The line is thick where the tracker saw the shuttle and thin where physics filled the gap. × is ShuttleSet’s landing: for a returned shot, the spot where the opponent met the shuttle. The red line on the floor is the distance from it. ${both.before?'Before and after are the same hits and the same tracked shuttle, fitted with the old and the corrected court and foot positions. The yellow lines are the court each fit used and should lie on the painted lines. ShuttleSet marks landings on the picture, so the court fit decides where they are in metres; both versions are measured against the landings on the corrected court. Press B to switch. ':''}On the video, the white ring is the 3D shuttle and the red + is the tracked one; they can agree while the depth is wrong, because every point on the camera sight line looks the same to the broadcast camera. `
+  +(flat?'Players are approximate: their 2D joints are stood upright at the feet, so arms and legs have no real depth. ':'')
+  +`“Worth a look” marks a shot whose contact is above ${LIM.high} m, passes below the net tape, ends over ${LIM.land} m from ShuttleSet’s landing or over ${LIM.out} m outside the court, sits over ${LIM.rms} px off the video, is tracked in under half its frames, has no ShuttleSet hit within 8 frames, or was hit by the other player according to ShuttleSet. `+(R.missed&&R.missed.length?`A red diamond on the timeline is a ShuttleSet hit the 3D missed (${R.missed.map(s=>s.type).join(', ')}). `:'')+(R.unlabelled?`ShuttleSet has ${R.unlabelled} shots in this rally with no type or landing, so a real hit can read as “not in ShuttleSet”.`:''))}
+// ---------- time ----------
+function segs(){const n=R.n-1;$('segs').replaceChildren(...R.flights.map((F,k)=>{const i=document.createElement('i'),b=document.createElement('b'),e=k+1<R.flights.length?R.flights[k+1].f:Math.min(n,F.f+F.P.length-1);b.textContent=F.type;i.append(b);i.title=`${k+1}. ${F.hitter}, ${F.type}`;i.className=F.side+(F.m.why.length?' bad':'');i.style.left=F.f/n*100+'%';i.style.width=Math.max(.3,(e-F.f)/n*100)+'%';return i}),...(R.missed||[]).map(s=>{const i=document.createElement('u');i.style.left=s.frame/n*100+'%';i.title=`Missed: ${s.hitter}, ${s.type}`;return i}));narrow()}
+function narrow(){for(const i of $('segs').children)if(i.tagName==='I')i.classList.toggle('thin',i.offsetWidth<46)}
+function show(i,seek=true){f=Math.max(0,Math.min(R.n-1,Math.round(i)));const k=Math.max(0,flightAt(f));if(k!==cur){cur=k;rebuild();mark()}
+  $('ph').style.left=f/(R.n-1)*100+'%';$('time').textContent=`Shot ${cur+1} of ${R.flights.length}, ${R.flights[cur].type}   ${(f/R.fps).toFixed(2)} s   frame ${f}`;
+  const tl=$('tl');tl.setAttribute('aria-valuemin',0);tl.setAttribute('aria-valuemax',R.n-1);tl.setAttribute('aria-valuenow',f);if(seek)seekV();dirty=true}
+function mark(){[...$('segs').querySelectorAll('i')].forEach((e,i)=>e.classList.toggle('on',i===cur));[...$('tb').children].forEach((e,i)=>e.classList.toggle('on',i===cur))}
+let want=null;function seekV(){if(!hasV())return;want=(f+.5)/R.fps;if(!vid.seeking&&vid.readyState>0){vid.currentTime=want;want=null}}
+for(const e of['seeked','loadedmetadata'])vid.addEventListener(e,()=>{if(want!==null){vid.currentTime=want;want=null}});   // Safari drops a seek made before the metadata is in
+// While playing, the 3D follows the frame the browser has just put on screen. currentTime is only the fallback: it runs ahead of the picture on phones.
+const rvfc='requestVideoFrameCallback'in HTMLVideoElement.prototype;let onScreen=0;
+if(rvfc){const cb=(_,m)=>{onScreen=Math.round(m.mediaTime*(R?R.fps:0));if(playing&&R)advance(onScreen);vid.requestVideoFrameCallback(cb)};vid.requestVideoFrameCallback(cb)}
+function advance(i){if(vid.seeking)return;if($('loop').checked&&(i>loopEnd||i>=R.n-1)){goShot(loopK);if(hasV()&&vid.paused)vid.play()}
+  else{if(i!==f)show(i,false);if(i>=R.n-1||(hasV()&&vid.ended))setPlay(false)}if(dirty)draw()}
+const flightEnd=()=>cur+1<R.flights.length?R.flights[cur+1].f-1:R.n-1;
+let clock=0,last=0;
+function setPlay(p){const was=playing;if(p&&f>=R.n-1)show(0);playing=p;$('play').textContent=p?'Pause':'Play';if(hasV()){vid.playbackRate=speed;p?vid.play().catch(()=>{setPlay(false)}):(vid.pause(),show(was&&rvfc&&!vid.ended?Math.min(R.n-1,onScreen):f))}clock=f;last=performance.now()}
+function goShot(k){k=Math.max(0,Math.min(R.flights.length-1,k));show(R.flights[k].f);clock=f}
+function tick(now){requestAnimationFrame(tick);if(!R)return;
+  if(playing){if(!hasV()){clock+=(now-last)/1000*R.fps*speed;advance(Math.floor(clock))}else if(!rvfc)advance(Math.floor(vid.currentTime*R.fps+.02));else if(vid.ended)advance(R.n-1)}
+  last=now;step(now);if(dirty)draw()}
+let loopK=0,loopEnd=0;const armLoop=()=>{loopK=cur;loopEnd=R?flightEnd():0};
+function draw(){dirty=false;pose();ren.render(scene,cam);labels();overlay()}
+// ---------- loading and controls ----------
+async function load(i){ri=(i+list.length)%list.length;setPlayOff();const r=list[ri];$('rally').value=ri;$('ver').firstElementChild.hidden=!r.before;$('grp').textContent=r.group+'. '+(r.before?`Median landing error ${r.before_error.toFixed(2)} m before, ${r.error.toFixed(2)} m after. `:`Median landing error ${r.error.toFixed(2)} m. `)+(r.note||'');$('msg').textContent='Loading…';$('msg').hidden=false;
+  try{const[after,before]=await Promise.all([r.data,r.before].map(async u=>u&&(await fetch(u)).json()));if(list[ri]!==r)return;both={after,before};
+    for(const d of[before,after])if(d){const c=d.cam;R=d;d.C=[0,1,2].map(j=>-(c.R[0][j]*c.t[0]+c.R[1][j]*c.t[1]+c.R[2][j]*c.t[2]));d.flights.forEach(measure)}
+    R=both[which]||after;
+    if(vid.src.startsWith('blob:'))URL.revokeObjectURL(vid.src);
+    if(R.clip){const u=await blob(R.clip);if(list[ri]!==r)return;vid.src=u;vid.load()}else vid.removeAttribute('src');$('novid').hidden=!!R.clip;vid.hidden=!R.clip;cur=-1;segs();table();caption();show(R.flights[0].f);armLoop();setView(view||'Broadcast',true);$('msg').hidden=true}
+  catch(e){$('msg').textContent='This rally could not be loaded. '+e.message}}
+// before and after share the clip, the frame and the 3D camera; only the fit changes
+function version(v){which=v;if(!R||!both[v])return;R=both[v];cur=-1;segs();table();caption();show(f,false)}
+// the whole clip is fetched first, so scrubbing never depends on the server answering range requests
+async function blob(u){const q=await fetch(u);if(!q.ok)throw Error('clip '+q.status);const rd=q.body.getReader(),c=[];let n=0;for(;;){const{done,value}=await rd.read();if(done)break;c.push(value);n+=value.length;$('msg').textContent=`Loading the clip, ${(n/1e6).toFixed(1)} MB`}return URL.createObjectURL(new Blob(c,{type:'video/mp4'}))}
+const setPlayOff=()=>{playing=false;$('play').textContent='Play';vid.pause()};
+const seg=(id,items,on,cb)=>items.forEach(([v,t])=>{const b=document.createElement('button');b.textContent=t;b.setAttribute('aria-pressed',v===on);b.onclick=()=>{[...$(id).children].forEach(q=>q.setAttribute('aria-pressed',q===b));cb(v)};$(id).append(b)});
+seg('which',[['before','Before'],['after','After']],which,version);
+seg('speed',[[.1,'0.1×'],[.25,'0.25×'],[.5,'0.5×'],[1,'1×']],speed,v=>{speed=v;vid.playbackRate=v});
+seg('views',Object.keys(VIEWS).map(k=>[k,k]),view,v=>setView(v));
+seg('paths',[['shot','This shot'],['sofar','Rally so far'],['rally','Whole rally']],path,v=>{path=v;rebuild()});
+$('drop').onchange=rebuild;for(const i of['sight','body','over','lines'])$(i).onchange=()=>dirty=true;$('loop').onchange=armLoop;
+$('play').onclick=()=>setPlay(!playing);$('pf').onclick=()=>{setPlay(false);show(f-1)};$('nf').onclick=()=>{setPlay(false);show(f+1)};
+$('ps').onclick=()=>{goShot(f>R.flights[cur].f+3?cur:cur-1);armLoop()};$('ns').onclick=()=>{goShot(cur+1);armLoop()};$('tb').addEventListener('click',armLoop);
+$('prevR').onclick=()=>load(ri-1);$('nextR').onclick=()=>load(ri+1);$('rally').onchange=e=>load(+e.target.value);
+{const tl=$('tl');let was=false,down=false;const to=e=>{const b=tl.getBoundingClientRect();show((e.clientX-b.left)/b.width*(R.n-1));clock=f};
+ tl.onpointerdown=e=>{if(!R)return;down=true;was=playing;if(playing)setPlay(false);tl.setPointerCapture(e.pointerId);to(e)};tl.onpointermove=e=>down&&to(e);tl.onpointerup=tl.onpointercancel=()=>{if(!down)return;down=false;armLoop();if(was)setPlay(true)}}
+addEventListener('keydown',e=>{if(!R||/SELECT|INPUT/.test(e.target.tagName)&&e.key!==' '||e.metaKey||e.ctrlKey||e.altKey)return;const a={' ':()=>$('play').click(),ArrowLeft:()=>$('pf').click(),ArrowRight:()=>$('nf').click(),ArrowUp:()=>$('ps').click(),ArrowDown:()=>$('ns').click(),b:()=>{const o=$('which').querySelector('[aria-pressed=false]');both.before&&o.click()}}[e.key];if(!a||(e.key===' '&&e.target.tagName==='INPUT'))return;e.preventDefault();if(e.key===' '&&document.activeElement.tagName==='BUTTON')document.activeElement.blur();a()});
+function theme(){for(const n of['air','mat','line','net','truth','near','far','err'])C[n]=col(n);court();actors();if(R)rebuild();dirty=true}
+matchMedia('(prefers-color-scheme:dark)').addEventListener('change',theme);const mo=new MutationObserver(theme);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+const ro=new ResizeObserver(()=>{const p=$('three');ren.setSize(p.clientWidth,p.clientHeight,false);cam.aspect=p.clientWidth/p.clientHeight;cam.updateProjectionMatrix();if(R){narrow();if(view)setView(view,true)}dirty=true});ro.observe($('three'));
+theme();
+(async()=>{try{list=await(await fetch('rallies.json')).json();$('rally').replaceChildren(...[...new Set(list.map(r=>r.group))].map(g=>{const s=document.createElement('optgroup');s.label=g;list.forEach((r,i)=>{if(r.group!==g)return;const o=document.createElement('option');o.value=i;o.textContent=r.title;s.append(o)});return s}));await load(0)}catch(e){$('msg').textContent='The rally list could not be loaded. '+e.message}requestAnimationFrame(tick)})();
+self.viewer={show,draw,setView,get R(){return R},goShot,cam:()=>cam.position.toArray().map(x=>+x.toFixed(3))};
+}
+</script>
+</body>
+</html>
