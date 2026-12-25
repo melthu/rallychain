@@ -68,6 +68,7 @@ except ImportError: FASTJAC = False
 # fit_joint: block-wise forward differences (a flight's unknowns move only its own and the previous flight's residuals); same steps as scipy's '2-point'
 def _fd_steps(x0, f0, lo, hi):
     h = _compute_absolute_step(None, x0, f0, '2-point'); return _adjust_scheme_to_bounds(x0, h, 1, '1-sided', lo, hi)[0]
+NET_MARGIN = 0.0   # m: the net penalty starts this far above the tape (an answered shot clears the tape, not just touches it)
 NET_W = 100.0   # soft penalty (px-equivalent per metre) when a flight answered by the opponent crosses below the net
 def net_h(x): return 1.524 + 0.026 * min(1.0, abs(x - 3.05) / 3.05)   # contact box around the hitter-plane point, lowest contact, prior weight
 def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
@@ -88,7 +89,7 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
             y = P[:, 1]; c = np.where(np.diff(np.sign(y - 6.7)) != 0)[0]
             if len(c):
                 a, b = P[c[0]], P[c[0] + 1]; t = (6.7 - a[1]) / (b[1] - a[1]) if b[1] != a[1] else 0.0; q = a + t * (b - a)
-                r.append(np.r_[NET_W * max(0.0, net_h(q[0]) - q[2])])
+                r.append(np.r_[NET_W * max(0.0, net_h(q[0]) + NET_MARGIN - q[2])])
             else: r.append(np.r_[0.0])
         return np.concatenate(r)
     def res(x):
