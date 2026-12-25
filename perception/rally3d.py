@@ -15,6 +15,7 @@ FEW = 0   # last flight with fewer tracked points than this: stop at the last tr
 BRIDGE = 0   # last flight: keep the track across gaps up to this many frames (the shuttle often reappears near its landing)
 ANKLE_Z = 0.0   # >0 (or a (near, far) pair): the front-ankle point is cast to this height with the camera instead of mapped onto the floor by H
 HIGH_FOOT = None   # z: a contact higher than z (from the front-ankle plane) uses the plane through the mean feet instead (overheads are hit above the body, not over the front foot)
+GROUND_WIN = None   # frames: for a near-side high contact, take the feet closest to the camera within +-GROUND_WIN frames (feet on the ground before takeoff or after landing; an airborne ankle projects toward the net)
 HIGH_W = 1.0   # contact-prior weight multiplier in the whole-rally refit for contacts higher than HIGH_FOOT (or 1.8 m)
 REACH = None   # (r, z1): low contacts are reached in front of the feet: move the hitter plane r*(1 - z/z1) m toward the net (z = contact height from the feet plane, none above z1)
 ANKLE_PX = None   # (near, far): move the ankle pixel down by this share of the player's box height before mapping (pose keypoints sit above the sole, more on the small far player)
@@ -54,6 +55,10 @@ def build(match, S, rallies=None, pose_stride=1):
                 if not len(j): return np.array([3.05, 3.0 if side == 'far' else 10.4])
                 k = seg_idx[j[np.argmin(np.abs(seg_idx[j] - i))]]; x, y = feet[k, sl]
             return np.array(c2m(x, y), float)
+        def ground_m(i, side):
+            if GROUND_WIN is None or side != 'near': return feet_m(i, side)
+            ks = seg_idx[np.abs(seg_idx - i) <= GROUND_WIN]; Y = np.array([c2m(*feet[k, 0])[1] for k in ks])
+            return feet_m(int(ks[np.nanargmax(Y)]), side) if np.isfinite(Y).any() else feet_m(i, side)
         def hit_m(i, side):
             fm_ = feet_m(i, side)
             if not FRONT_FOOT: return fm_
@@ -100,7 +105,7 @@ def build(match, S, rallies=None, pose_stride=1):
                     if rest and v[-1]:   # resting pixel is on the floor: its court point (z=0) pins the flight's depth
                         q = H @ np.r_[uv[-1], 1.0]; land_m = np.r_[c2m(q[0] / q[2], q[1] / q[2]), 0.0]
             fh = hit_m(i0, sides[k]); p_hit = reach_pt((sx[i0], sy[i0]), fh) if np.isfinite(sx[i0]) else np.r_[fh, 1.5]
-            if HIGH_FOOT is not None and np.isfinite(sx[i0]) and p_hit[2] > HIGH_FOOT: p_hit = physics.plane_point(cam, (sx[i0], sy[i0]), feet_m(i0, sides[k]))
+            if HIGH_FOOT is not None and np.isfinite(sx[i0]) and p_hit[2] > HIGH_FOOT: p_hit = physics.plane_point(cam, (sx[i0], sy[i0]), ground_m(i0, sides[k]))
             p_hit[2] = np.clip(p_hit[2], 0.05, 3.5)
             if J3 is not None and np.isfinite(sx[i0]):
                 sl = 0 if sides[k] == 'near' else 1; Jr = J3[seg_idx, sl]; ok_ = np.abs(Jr).sum((1, 2)) > 0
@@ -113,7 +118,7 @@ def build(match, S, rallies=None, pose_stride=1):
             p_end = None
             if i1 is not None:
                 fr = hit_m(i1, sides[k + 1]); p_end = reach_pt((sx[i1], sy[i1]), fr) if np.isfinite(sx[i1]) else np.r_[fr, 1.5]
-                if HIGH_FOOT is not None and np.isfinite(sx[i1]) and p_end[2] > HIGH_FOOT: p_end = physics.plane_point(cam, (sx[i1], sy[i1]), feet_m(i1, sides[k + 1]))
+                if HIGH_FOOT is not None and np.isfinite(sx[i1]) and p_end[2] > HIGH_FOOT: p_end = physics.plane_point(cam, (sx[i1], sy[i1]), ground_m(i1, sides[k + 1]))
                 p_end[2] = np.clip(p_end[2], 0.05, 3.5)
             if p_end is None and land_m is not None and np.all(np.abs(land_m[:2] - [3.05, 6.7]) < [5, 9]): p_end = land_m
             if v.sum() < 3: continue
