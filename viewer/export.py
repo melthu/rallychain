@@ -1,8 +1,10 @@
 """Perception's rally files -> the files viewer/index.html plays.
 
-python viewer/export.py <in_dir> <titles.json> <site_dir>
+python viewer/export.py <in_dir> <titles.json> <site_dir> [before_dir]
 in_dir holds <name>.json + <name>.mp4 per rally; titles.json maps group -> {name: title or
-[title, note]}, in menu order.
+[title, note]}, in menu order. before_dir holds an earlier fit of the same rallies as <name>.json: the page then switches
+between the two. ShuttleSet marks landings in image pixels, so its landings in metres move with the court fit; both versions
+are measured against the landings on <in_dir>'s court.
 
 Input JSON (metres: x across from the camera's left sideline, y from the far baseline to the near one, z up; every frame
 index counts from the rally's first frame, which is clip frame 0): match, set, rally, fps, n_frames, camera{K,R,t},
@@ -12,7 +14,7 @@ Pose is stood upright from 2D joints ('flat'); a 3D pose model fills the same `k
 
 The page also needs three.min.js and OrbitControls.js from three@0.128.0 beside it. Clips are broadcast footage: they stay
 out of this repository."""
-import json, os, shutil, sys
+import json, math, os, shutil, statistics, sys
 
 SS_WINDOW = 8   # a ShuttleSet shot belongs to a detected hit within this many frames
 
@@ -43,16 +45,27 @@ def convert(J, title, clip):
                 missed=[ss(s) for j, s in enumerate(L) if j not in m.values()])
 
 
+def median_error(out):
+    """Median metres from ShuttleSet's landings, over the shots that have one."""
+    return round(statistics.median(math.dist(f['P'][-1][:2], f['ss']['land']) for f in out['flights'] if f['ss'] and f['ss']['land']), 2)
+
+
 if __name__ == '__main__':
     src, titles, site = sys.argv[1:4]
+    before = sys.argv[4] if len(sys.argv) > 4 else None
     for d in ('data', 'clips'):
         os.makedirs(f'{site}/{d}', exist_ok=True)
     index = []
     for group, name, title in ((g, n, t) for g, d in json.load(open(titles)).items() for n, t in d.items()):
         title, note = title if isinstance(title, list) else (title, '')
-        out = convert(json.load(open(f'{src}/{name}.json')), title, f'clips/{name}.mp4')
+        J = json.load(open(f'{src}/{name}.json'))
+        out = convert(J, title, f'clips/{name}.mp4')
         json.dump(out, open(f'{site}/data/{name}.json', 'w'), separators=(',', ':'))
         shutil.copyfile(f'{src}/{name}.mp4', f'{site}/clips/{name}.mp4')
-        index.append(dict(group=group, title=title, note=note, data=f'data/{name}.json'))
+        index.append(dict(group=group, title=title, note=note, data=f'data/{name}.json', error=median_error(out)))
+        if before:
+            old = convert({**json.load(open(f'{before}/{name}.json')), 'shuttleset': J['shuttleset']}, title, f'clips/{name}.mp4')
+            json.dump(old, open(f'{site}/data/{name}.before.json', 'w'), separators=(',', ':'))
+            index[-1].update(before=f'data/{name}.before.json', before_error=median_error(old))
         print(title, '|', len(out['flights']), 'shots,', sum(f['ss'] is None for f in out['flights']), 'not in ShuttleSet,', len(out['missed']), 'missed')
     json.dump(index, open(f'{site}/rallies.json', 'w'), indent=1)
