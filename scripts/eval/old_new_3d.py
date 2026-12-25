@@ -26,6 +26,7 @@ def main():
     ap.add_argument("--file", required=True); ap.add_argument("--models", nargs="+", required=True)
     ap.add_argument("--pairs", nargs="*", default=[]); ap.add_argument("--out")
     ap.add_argument("--wide", help="x̂ file of runs that covered more matches than --file"); ap.add_argument("--split", default="A")
+    ap.add_argument("--without", help="flag column of --file (e.g. court_uncatchable): leave its matches out of the scores")
     a = ap.parse_args()
     key = ["match", "set", "rally", "key"]
 
@@ -49,18 +50,22 @@ def main():
         o = pd.Series(np.arange(len(w)), index=pd.MultiIndex.from_frame(w.loc[z["idx"], key])).loc[keys].to_numpy()
         assert (z["y"][o] == y).all() and (z["fold"][o] == fold).all()
         return z["P"][o] / z["P"][o].sum(1, keepdims=True), z["land_err" if "land_err" in z.files else "land_err_m"][o]
+    use = np.ones(len(y), bool)
+    if a.without:
+        fl = pd.read_csv(a.file, usecols=["match", a.without]); use = ~np.isin(match, fl.match[fl[a.without].astype(bool)].unique())
+        print(f"without {a.without}: {use.sum()} of {len(y)} targets")
     L, rows = {}, []
     for m in a.models:
-        P, e = load(m); L[m] = nl(P); r = _g1(P, y)
-        rows.append(dict(model=m, n=len(y), **{c: r[c] for c in ("nll", "top1", "top3", "ece")},
-                         landing_median_m=np.nan if e is None or np.isnan(e).all() else np.nanmedian(e),
-                         **{f"fold{f}": L[m][fold == f].mean() for f in range(N_FOLDS)}))
+        P, e = load(m); L[m] = nl(P); r = _g1(P[use], y[use])
+        rows.append(dict(model=m, n=int(use.sum()), **{c: r[c] for c in ("nll", "top1", "top3", "ece")},
+                         landing_median_m=np.nan if e is None or np.isnan(e).all() else np.nanmedian(e[use]),
+                         **{f"fold{f}": L[m][use & (fold == f)].mean() for f in range(N_FOLDS)}))
     R = pd.DataFrame(rows).round(4); print(R.to_string(index=False))
     if a.out:
         R.to_csv(a.out, index=False)
-    ids, g = np.unique(match, return_inverse=True); n = np.bincount(g); rng = np.random.default_rng(0)
+    ids, g = np.unique(match[use], return_inverse=True); n = np.bincount(g); rng = np.random.default_rng(0)
     for p in a.pairs:
-        A, B = p.split("="); d = np.bincount(g, L[B] - L[A]); s = rng.integers(0, len(ids), (4000, len(ids)))
+        A, B = p.split("="); d = np.bincount(g, (L[B] - L[A])[use]); s = rng.integers(0, len(ids), (4000, len(ids)))
         lo, hi = np.percentile(d[s].sum(1) / n[s].sum(1), [2.5, 97.5])
         print(f"{B} minus {A}: {d.sum() / n.sum():+.4f} [{lo:+.4f}, {hi:+.4f}], better in {(d < 0).sum()} of {len(ids)} matches")
 

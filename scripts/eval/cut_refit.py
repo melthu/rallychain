@@ -4,8 +4,9 @@
 
 For every predicted hit k with an earlier hit in its rally, flight k-1 is fitted (perception/flight3d.py fit_flights,
 least-squares camera) on the frames from hit k-1 to the cutoff (rallychain/flight/movement.py cutoffs). Not used: where
-the flight ends, who hits it next, or any later frame. --perception: folder with flight3d.py, physics.py, camera.py of
-branch claude/perception-hillclimb (3a314f6). Output rows follow the hits table; NaN = fewer than 3 tracked frames.
+the flight ends, who hits it next, or any later frame. The feet in --move-dir and
+--tracks/<match>/H.npy must use the same court. --perception: folder with flight3d.py, physics.py, camera.py of
+branch claude/perception-hillclimb (3a314f6; 73ba01e for the corrected court). Output rows follow the hits table; NaN = fewer than 3 tracked frames.
 Columns (hitter k's frame): launch u, d, z, logv, elev, azim in the OPPONENT's frame; where the fit puts the shuttle at
 the cutoff (u, d, z); floor point (u, d) and seconds to it from the cutoff; log fit error; tracked frames; seconds since the opponent's hit.
 """
@@ -54,6 +55,9 @@ def one(job):
             fh = np.array([3.05, 3.0 if s == "far" else 10.4])
         kp = np.zeros((1, 2, 17, 3)); sl = 0 if s == "near" else 1
         kp[0, sl, 15:17] = [[M[f"{s}_{j}_{c}"] for c in "uvc"] for j in ("lank", "rank")]; kp = np.nan_to_num(kp)
+        if (kp[0, sl, 15:17, 2] > 0.4).all():   # feet below the ankles in the image (perception ANKLE_PX): same shift for both
+            w = np.linalg.solve(H, [fh[0] * camera.U + 25, fh[1] * camera.U + 150, 1.0]); d = w[1] / w[2] - kp[0, sl, 15:17, 1].mean()
+            kp[0, sl, 15:17, 1] += np.clip(d, 0, 40)
         fh = flight3d._front_m(dict(kp=kp, H=H), 0, s, fh); f = np.flatnonzero(v)[0]
         ph = physics.plane_point(cam, uv[f], fh) if f <= 2 else np.r_[fh, 1.5]; ph[2] = np.clip(ph[2], .05, 3.5)
         fl.append(dict(uv=np.nan_to_num(uv), vis=v, ph=ph, pe=None, ans=False)); rows.append(r); meta.append((p.side, q.side))

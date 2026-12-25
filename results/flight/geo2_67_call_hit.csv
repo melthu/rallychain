@@ -1,0 +1,4 @@
+model,when,n,nll,top1,top3,ece,nll_shot,nll_dir,top1_shot,top1_dir_given_shot,direction_nll_true_type,direction_right
+lgbm_fe5_tuned@xhat3dpose_geo2_67,0 s before,52927,1.9139,0.3548,0.6805,0.0126,1.1102,0.8037,0.5594,0.6243,0.774,0.6442
+flightnet@geo2_67_pose_cut0.1,0 s before,52927,1.941,0.3457,0.6667,0.0081,1.1385,0.8025,0.5462,0.6264,0.774,0.6442
+lgbm_fe5_tuned@xhat3dpose_geo2_67+flightnet@geo2_67_pose_cut0.1,0 s before,52927,1.8898,0.3591,0.6852,0.0085,1.0877,0.8021,0.5666,0.6251,0.774,0.6442
