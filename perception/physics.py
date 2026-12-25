@@ -81,7 +81,7 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
     def unpack(x): return x.reshape(K, 6)
     def block(X, k):   # residual pieces of flight k (reprojection, contact prior, join to the next contact, net)
         s = segs[k]; P = simulate(X[k, :3], X[k, 3:], n[k], dt); q = camera.project(cam, P)
-        r = [((q - s['uv'])[s['vis']]).ravel(), w_prior * (X[k, :3] - s['p_hit'])]
+        r = [((q - s['uv'])[s['vis']]).ravel(), w_prior * s.get('wp', 1.0) * (X[k, :3] - s['p_hit'])]
         if k + 1 < K and s.get('joins', True): r.append(w_join * (P[-1] - X[k + 1, :3]))
         if s.get('end_target') is not None: r.append(w_join * (P[-1] - s['end_target']))   # joins a flight kept fixed
         if NET_W and s.get('answered'):   # the opponent hit the next shot, so this flight cleared the net
