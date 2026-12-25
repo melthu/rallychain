@@ -23,14 +23,18 @@ import torch.nn.functional as Fn
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
+from rallychain import calls as C  # noqa: E402
 from rallychain.eval import ledger  # noqa: E402
 from rallychain.eval.models import _inner_es  # noqa: E402
 from rallychain.eval.scorers import check_gates, score_g1  # noqa: E402
 from rallychain.flight.model import FlightNet, Namer, Norm  # noqa: E402
 from rallychain.flight.movement import cutoffs, movement  # noqa: E402
 from rallychain.flight.seq import FLIGHT, STATE, build, flight_vec, simulate  # noqa: E402
+from rallychain.nn.seq import add_frames  # noqa: E402
 from rallychain.splits import N_FOLDS, assert_no_canary, assert_no_test  # noqa: E402
 from rallychain.xhat_gap import label_table  # noqa: E402
+
+LANE_M = 49.18 / 150    # metres sideways -> the units of rallychain/calls.py lanes
 
 
 def sequences(D):
@@ -102,7 +106,7 @@ def fit_flight(D, seqs, tr, es, a, seed):
     blank = np.full((2, len(STATE)), np.nan); blank[:, 9] = [0, 1]
     bS = np.pad(ns(blank), ((0, 0), (0, S.shape[1] - 2 * len(STATE)))); bF = np.r_[nf(np.full((1, 6), np.nan))[0], 1].astype(np.float32)
     Y = torch.from_numpy(np.nan_to_num(np.clip(nf.z(D["F"]), -8, 8))[np.maximum(hit, 0)].astype(np.float32))
-    y = torch.tensor(D["y"]); g = torch.from_numpy(good)
+    y = torch.tensor(D["y"]); g = torch.from_numpy(good); yd = torch.tensor(D["dir"])
     net = FlightNet(S.shape[1], F.shape[1], k=a.k, d=a.d, layers=a.layers, drop=a.drop, direct=a.direct, bins=a.bins, sig_min=a.sig, early=a.early, type_first=a.type_first)
     if a.bins:
         net.set_bins(Y[torch.from_numpy(good & tr & ~es)][:, 3:])
@@ -122,6 +126,8 @@ def fit_flight(D, seqs, tr, es, a, seed):
             aux = aux + Fn.cross_entropy(o[~gt, 1:], y[t][~gt])
         if a.name_w:   # shot names also shape the rally vector
             aux = aux + a.name_w * Fn.cross_entropy(net.out_type(h), y[t])
+        if a.dir_w and (yd[t] >= 0).any():   # direction of the call given the shot type; known landings only
+            o = yd[t] >= 0; aux = aux + a.dir_w * Fn.cross_entropy(net.direction(h[o], y[t][o]), yd[t][o])
         if a.probe:   # diagnostic: how much shot-name information the flight model's own vector carries
             aux = aux + Fn.cross_entropy(net.probe(h.detach()), y[t])
         return -a.wc * lc.mean() - ll.mean() + aux, (-ll.mean() * (0.3 if a.type_first else 1) + (Fn.cross_entropy(net.out_type(h), y[t]) if a.type_first else 0)).detach(), int(gt.sum())
@@ -147,19 +153,20 @@ def fit_flight(D, seqs, tr, es, a, seed):
     net.load_state_dict(state); net.eval()
 
     def predict(sq):
-        rows, mix, lost, lp, pr, tp = [], [], [], [], [], []
+        rows, mix, lost, lp, pr, tp, dr = [], [], [], [], [], [], []
         with torch.no_grad():
             for ids in batches(sq, 4000):
                 BS, BF, b, p, t = collate(sq, ids, S, F, bS, bF); h = net.encode(BS, BF)[b, p]; rows.append(t)
                 if a.direct:
                     mix.append(net.out_type(h).softmax(-1)); continue
                 mix.append(net.sample(h, A[t], a.samples, seed * 1000 + len(mix))); lost.append(net.lost(h)); pr.append(net.probe(h).log_softmax(-1)[torch.arange(len(t)), y[t]]); lp.append(sum(net.logp(net.given(h, y[t]), A[t], Y[t]))); tp.append(net.out_type(h).softmax(-1))
+                dr.append(torch.stack([net.direction(h, torch.full((len(t),), k)).softmax(-1) for k in range(18)], 1))
         rows = np.concatenate(rows)
         if a.direct:
-            return rows, torch.cat(mix).numpy(), None, None, None
+            return rows, torch.cat(mix).numpy(), None, None, None, None
         if a.probe:
             print(f"   probe nll {-torch.cat(pr).mean():.4f}", flush=True)
-        return rows, torch.cat(mix).numpy(), torch.cat(lost), torch.cat(lp).numpy(), torch.cat(tp).numpy()
+        return rows, torch.cat(mix).numpy(), torch.cat(lost), torch.cat(lp).numpy(), torch.cat(tp).numpy(), torch.cat(dr).numpy()
     return predict, nf, ns, best, ep
 
 
@@ -210,6 +217,7 @@ def main():
     ap.add_argument("--patience", type=int, default=8); ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--mem", action="store_true", help="add the hitter's flights in earlier rallies of this match")
     ap.add_argument("--name-w", type=float, default=0.0, help="weight of a shot-name loss on the rally vector (0 = none)")
+    ap.add_argument("--dir-w", type=float, default=0.0, help="weight of the loss of the call's direction given the shot type (0 = none)")
     ap.add_argument("--move", choices=["none", "feet", "pose"], help="add the last half second of movement before each hit")
     ap.add_argument("--move-dir"); ap.add_argument("--move-cut", type=float, default=0.0, help="stop this many seconds before the hit")
     ap.add_argument("--early", action="store_true", help="true forecast --move-cut seconds before the hit: also drops the "
@@ -239,6 +247,8 @@ def main():
                 z = np.load(a.cut_file); assert float(z["cut"]) == a.move_cut and (z["frame"] == D["x"].frame.to_numpy()).all(); D["air"] = z["feats"]
         D["mv"] = ft if a.move == "feet" else np.concatenate([ft, ps], 1)
         print(f"movement seen: feet {np.isfinite(ft).mean():.3f}, joints {np.isfinite(ps).mean():.3f}", flush=True)
+    cl = C.labels(add_frames(lab)); at = lab.index.get_indexer(q.lab_idx); D["dir"] = np.where(cl["call"][at] >= 0, cl["dir"][at], -1)
+    PD = {k: np.full((len(q), 18, 3), np.nan, np.float32) for k in ("dir_head", "dir_flight")}
     hit = q.hit.to_numpy()
     good = (hit >= 0) & D["usable"][np.maximum(hit, 0)]; seqs = sequences(D)
     assert sorted(np.concatenate([s[2] for s in seqs])) == list(range(len(q)))
@@ -249,7 +259,7 @@ def main():
         t1 = time.time(); tr, te = fold != f, fold == f
         es = np.isin(D["match"], list(_inner_es(D["match"][tr], f))) & tr
         predict, nf, ns, best, ep = fit_flight(D, seqs, tr, es, a, a.seed)
-        rows, samp, lost, lp, head = predict([s for s, sf in zip(seqs, sfold) if sf == f])
+        rows, samp, lost, lp, head, dhead = predict([s for s, sf in zip(seqs, sfold) if sf == f])
         if a.direct:
             P[rows] = samp; print(f"fold {f}: nll {-np.log(P[rows, y[rows]]).mean():.4f} inner {best:.4f} ep {ep} ({time.time() - t1:.0f}s)", flush=True); continue
         Sq = ns(np.where((hit >= 0)[:, None], D["S"][np.maximum(hit, 0)], np.nan))
@@ -265,12 +275,17 @@ def main():
         namer = fit_namer(D, inp, good, tr, es, a.seed, a)
         fl = samp * nf.s + nf.m; N = len(rows)
         with torch.no_grad():
-            pt, ld = [], []
+            pt, ld, dq = [], [], []
             for i in range(0, N, 2000):
                 r = np.repeat(rows[i:i + 2000], a.samples)
                 lt, l2 = namer(torch.from_numpy(inp(r, fl[i:i + 2000].reshape(-1, 6))))
-                pt.append(lt.softmax(-1).reshape(-1, a.samples, 18).mean(1)); ld.append(l2.reshape(-1, a.samples, 2).median(1).values)
-            pt, ld = torch.cat(pt).numpy(), torch.cat(ld).numpy()
+                w = lt.softmax(-1).reshape(-1, a.samples, 18); pt.append(w.mean(1))
+                # direction of each sampled flight: lane it is hit from, lane it is named to land in
+                k = C.direction(C.lane(fl[i:i + 2000, :, 0].reshape(-1) * LANE_M), C.lane(l2[:, 0].numpy() * LANE_M))
+                e = Fn.one_hot(torch.from_numpy(k), 3).float().reshape(-1, a.samples, 3); dq.append(torch.einsum("nst,nsd->ntd", w, e) + 0.5 * e.mean(1, keepdim=True) + 0.02)
+                ld.append(l2.reshape(-1, a.samples, 2).median(1).values)
+            pt, ld, dq = torch.cat(pt).numpy(), torch.cat(ld).numpy(), torch.cat(dq); PD["dir_flight"][rows] = (dq / dq.sum(-1, keepdim=True)).numpy()
+            PD["dir_head"][rows] = dhead
             gr = good[rows]; lt, _ = namer(torch.from_numpy(inp(rows[gr], D["F"][hit[rows[gr]]])))
             R["name_nll"][rows[gr]] = Fn.cross_entropy(lt, torch.from_numpy(y[rows[gr]]), reduction="none").numpy()
         pl = torch.sigmoid(lost[:, 0]).numpy()[:, None]
@@ -282,6 +297,8 @@ def main():
                 P[rows] = head
             elif a.head_avg:
                 P[rows] = (P[rows] + head) / 2
+        dl = D["dir"][rows]; o = dl >= 0; nd = lambda Q: -np.log(Q[rows[o], y[rows[o]], dl[o]]).mean()  # noqa: E731
+        print(f"fold {f}: direction at the true type: head {nd(PD['dir_head']):.4f}, sampled flights {nd(PD['dir_flight']):.4f}", flush=True)
         R["p_lost"][rows] = pl[:, 0]; R["flight_nll"][rows[gr]] = -lp[gr] + np.log(nf.s).sum()
         R["land_err"][rows] = np.hypot(*(ld - D["land"][rows]).T)
         # against the real 3D flight: 20 samples each, median net height and floor point
@@ -298,23 +315,25 @@ def main():
     base = f"results/oof/eval/g1/{model}/{a.split}_s{a.seed}"; os.makedirs(os.path.dirname(base), exist_ok=True)
     if not a.merge:   # folds can run in separate processes; --merge scores them together
         for f in a.folds:
-            np.savez_compressed(f"{base}_f{f}.npz", P=P, **R)
+            np.savez_compressed(f"{base}_f{f}.npz", P=P, **R, **({k: v[fold == f] for k, v in PD.items()} if a.dir_w else {}))
     for f in range(N_FOLDS) if a.merge else ():
         z = np.load(f"{base}_f{f}.npz"); m = fold == f; P[m] = z["P"][m]
         for k in R:
             R[k][m] = z[k][m]
+        for k in PD if a.dir_w else ():
+            PD[k][m] = z[k]
     done = np.isfinite(P).all(1)
     s = score_g1(P[done], y[done], fold[done], None if a.direct else R["land_err"][done]); o = s["overall"]
     print(model, " ".join(f"{k} {v:.4f}" for k, v in o.items() if isinstance(v, float)), flush=True)
     if a.no_ledger or not done.all():
         return
     oof = base + ".npz"
-    np.savez_compressed(oof, P=P, y=y, fold=fold, idx=q.lab_idx.to_numpy(), hit=hit, good=good, land_err_m=R["land_err"], **R)
+    np.savez_compressed(oof, P=P, y=y, fold=fold, idx=q.lab_idx.to_numpy(), hit=hit, good=good, land_err_m=R["land_err"], **R, **(PD if a.dir_w else {}))
     ledger.append("run", goal="g1", model=model, split=a.split, seed=a.seed, overall=o, per_fold=s["per_fold"], gates=check_gates("g1", o),
                   oof=oof, secs=round(time.time() - t0), matches=int(lab.match.nunique()), xhat_file=os.path.basename(a.file),
                   extra={k: float(np.nanmean(v) if k in ("flight_nll", "name_nll", "p_lost") else np.nanmedian(v)) for k, v in R.items()} if not a.direct else {},
                   note="next 3D flight, sampled and named; input = 3D rally only (no shot types, players or scores). "
-                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "move", "move_cut", "early", "type_first", "head_avg", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
+                       + json.dumps({k: v for k, v in vars(a).items() if k in ("k", "bins", "mem", "name_w", "dir_w", "move", "move_cut", "early", "type_first", "head_avg", "lags", "epochs", "d", "layers", "drop", "lr", "samples")}))
 
 
 if __name__ == "__main__":

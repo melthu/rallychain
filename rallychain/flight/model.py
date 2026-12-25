@@ -61,8 +61,13 @@ class FlightNet(nn.Module):
         self.lost = nn.Sequential(nn.Linear(d, d), nn.GELU(), nn.Linear(d, 1 + N_TYPES))
         self.out_type = nn.Linear(d, N_TYPES)
         self.probe = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, 2 * d), nn.GELU(), nn.Linear(2 * d, N_TYPES))
+        self.dir_type = nn.Embedding(N_TYPES, d)   # P(direction | shot type), rallychain/calls.py
+        self.out_dir = nn.Sequential(nn.LayerNorm(d), nn.Linear(d, d), nn.GELU(), nn.Dropout(drop), nn.Linear(d, 3))
         self.register_buffer("tril", torch.tril_indices(3, 3))
         self.means = nn.Parameter(torch.randn(k, 3))
+
+    def direction(self, h, y):
+        return self.out_dir(h + self.dir_type(y))
 
     def encode(self, S, F, M=None):
         B, T, _ = S.shape
