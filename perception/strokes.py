@@ -18,6 +18,7 @@ def ready():
 def clk(m):
     return framefeat.clock(m)
 
+F3CTX = None   # (context, cache) for flight3d.feats on one rally window (cutcheck.py)
 _cache = {}
 def frames(m, gold):
     if m not in _cache:
@@ -120,7 +121,7 @@ def stroke_feats(F, S):
         S = pd.concat([S, pd.DataFrame(W, index=S.index)], axis=1)
     if CFG.get('f3d') or CFG.get('land3d'):   # 3D flight features (physics fit hit -> next hit), plus the previous flight's
         import flight3d
-        X = flight3d.feats(F.match.iat[0], F, S)
+        X = flight3d.feats(F.match.iat[0], F, S, *(F3CTX or ()))
         for c in X.columns: S[c] = X[c].values
         for c in ['f3_speed', 'f3_elev', 'f3_land_dnet', 'f3_z0', 'f3_apex']: S[f'prev_{c}'] = S.groupby('seg')[c].shift(1)
         if CFG.get('f3net'): S = pd.concat([S, net_feats(S)], axis=1)
@@ -241,6 +242,83 @@ def start_near(m):
         _meta = pd.concat(rows).drop_duplicates('match').set_index('match')
     r = _meta.loc[m]; return (r.winner, r.loser) if r.downcourt == 0 else (r.loser, r.winner)
 
+def fit_fold(tr, gold, seed):
+    """Hit model, type model (and the optional push/lift model) fit on the training matches tr."""
+    plclf = plc = None
+    clf, cols = fit_hit(tr, gold, seed)
+    # type model: trained on gold-timed strokes of training matches with perception features
+    TS = []
+    for m in tr:
+        F = frames(m, gold); g = gold[gold.match == m]; r, o = clk(m)
+        idx = pd.Series(np.arange(len(F)), index=F.src_frame.values)
+        gi = [(idx.get(int(round(x.frame_num * r)) + o), x) for x in g.itertuples()]
+        S = pd.DataFrame([dict(i=i, seg=F.seg.iat[i], src_frame=int(F.src_frame.iat[i]), set=x.set, rally=x.rally,
+                               side='far' if x.player_location_cy < 480 else 'near', type=x.shot) for i, x in gi if i is not None])
+        TS.append(stroke_feats(F, S))
+        for d in CFG.get('type_jitter', ()):   # the same strokes moved d frames, like predicted hits that are off by d (same rally only)
+            J = S.copy(); J['i'] = np.clip(J.i + d, 0, len(F) - 1); J = J[F.seg.values[J.i] == J.seg.values]
+            J['src_frame'] = F.src_frame.values[J.i]; TS.append(stroke_feats(F, J))
+    TS = pd.concat(TS); TS = TS[TS.type != 'unknown']; tc = type_cols(TS)  # 'unknown' is never a valid prediction
+    tclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
+                              colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type, sample_weight=TS.type.map(lambda t: CFG.get('type_w', {}).get(t, 1.0)).values)
+    if CFG.get('pl_stage'):
+        plc = pl_cols(tc); PL = TS[TS.type.isin(['push', 'lift'])]
+        plclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
+                                   colsample_bytree=0.7, random_state=seed, verbose=-1).fit(PL[plc], PL.type)
+    return clf, cols, tclf, tc, plclf, plc
+
+def predict_match(m, F, models, tr, gold, scene=None, names=None):
+    """Strokes of match m from its frame table F with one fold's models (fit_fold on tr): S with every stroke feature,
+    type, hitter, landing and label-clock frame, and the seg -> near-player-name map. For one rally window (cutcheck.py):
+    scene = its scene scores, names = the near-player names from the whole-match run, and F3CTX set."""
+    clf, cols, tclf, tc, plclf, plc = models
+    P = clf.predict_proba(F[cols])
+    sc = f'{WORK}/{m}/scene.npy'
+    if CFG.get('hit_main') and (scene is not None or os.path.exists(sc)):   # no hits on close-ups/replays (seen by eye: serve hits fired on the opening close-up)
+        z = scene if scene is not None else np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < CFG['hit_main_thr']; P = P.copy(); P[z, 1:] = 0
+    P = P.copy(); P[F.seg.values == framefeat.CUT_SEG, 1:] = 0   # after a cut: no video
+    S = decode(F, P)
+    if CFG.get('sameside') and len(S):   # singles: one side cannot hit twice in a row; of two same-side hits closer than sameside label frames keep the likelier
+        N = CFG['sameside']
+        if N == 'auto':   # 0.5th percentile of the gap between two same-side gold strokes (k, k+2) in this fold's training matches
+            gt = gold[gold.match.isin(tr)].sort_values(['match', 'set', 'rally', 'frame_num'])
+            N = float((gt.groupby(['match', 'set', 'rally']).frame_num.shift(-2) - gt.frame_num).dropna().quantile(0.005))
+        gv = N * clk(m)[0]
+        while True:
+            S = S.sort_values('src_frame').reset_index(drop=True); key = S.set.astype(str) + '_' + S.rally.astype(str)
+            pair = (key.values[1:] == key.values[:-1]) & (S.side.values[1:] == S.side.values[:-1]) & (np.diff(S.src_frame.values) <= gv)
+            if not pair.any(): break
+            j = int(np.flatnonzero(pair)[0]); lo = j if S.p.iat[j] < S.p.iat[j + 1] else j + 1
+            if CFG.get('sameside_flip') and min(S.p.iat[j], S.p.iat[j + 1]) >= CFG['sameside_flip']:
+                S.loc[lo, 'side'] = {'near': 'far', 'far': 'near'}[S.side.iat[lo]]   # both look like real hits: the side call is the likelier mistake
+            else: S = S.drop(index=lo)
+    if not len(S): return S, {}
+    S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
+    if CFG.get('pl_stage'):   # strokes the type model calls push or lift get re-decided by the contact-blind push v lift model
+        q = S.type.isin(['push', 'lift']).values
+        if q.any(): S.loc[q, 'type'] = plclf.predict(S.loc[q, plc])
+    H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
+    if CFG.get('land3d'):   # landing = 3D shuttle position at the receiver's hit (fit end), or floor point for the last stroke
+        import camera
+        sg = np.where(S.side == 'near', -1, 1); last = S.is_last.values == 1
+        lx = np.where(last, S.f3_land_x, S.f3_end_x); ly = 6.7 + sg * np.where(last, S.f3_land_dnet, S.f3_end_dnet)
+        ok = np.isfinite(lx) & np.isfinite(ly); S['landing_cx'] = S.landing_cx.astype(float); S['landing_cy'] = S.landing_cy.astype(float)
+        S.loc[ok, 'landing_cx'] = lx[ok] * camera.U + 25; S.loc[ok, 'landing_cy'] = ly[ok] * camera.U + 150
+    orient = identities(m, F, S) if names is None else None; a, b = start_near(m)
+    if names is not None: near_name = names
+    elif CFG.get('ends_rule') or (CFG.get('ends_auto') and not appearance_ok(F, orient)):
+        near_name = {sg: (a if fl == 0 else b) for sg, fl in ends_rule(F, orient).items()}
+    elif orient:
+        o1 = pd.Series(orient); ref = o1[F.loc[F.seg.isin(o1.index)].groupby('seg').set.first() == 1].mode()
+        ref = int(ref.iat[0]) if len(ref) else 0
+        near_name = {sg: (a if o == ref else b) for sg, o in orient.items()}
+    else:
+        near_name = {}
+    S['hitter'] = [ (near_name.get(sg, a) if sd == 'near' else ({a: b, b: a}[near_name.get(sg, a)]))
+                    for sg, sd in zip(S.seg, S.side)]
+    r, o = clk(m); S['frame'] = ((S.src_frame - o) / r).round().astype(int)   # label-clock frame numbers
+    return S, near_name
+
 def run(split='A', seed=0, name='v0', matches=None):
     gold = load_strokes(); assert not set(gold.match) & TEST
     ms = matches or ready(); fold = dict(zip(FOLDS.match, FOLDS[f'fold_{split.lower()}']))
@@ -249,70 +327,10 @@ def run(split='A', seed=0, name='v0', matches=None):
     for f in sorted(set(fold[m] for m in ms)):
         tr = [m for m in ms if fold[m] != f]; te = [m for m in ms if fold[m] == f]
         if not tr: continue
-        clf, cols = fit_hit(tr, gold, seed)
-        # type model: trained on gold-timed strokes of training matches with perception features
-        TS = []
-        for m in tr:
-            F = frames(m, gold); g = gold[gold.match == m]; r, o = clk(m)
-            idx = pd.Series(np.arange(len(F)), index=F.src_frame.values)
-            gi = [(idx.get(int(round(x.frame_num * r)) + o), x) for x in g.itertuples()]
-            S = pd.DataFrame([dict(i=i, seg=F.seg.iat[i], src_frame=int(F.src_frame.iat[i]), set=x.set, rally=x.rally,
-                                   side='far' if x.player_location_cy < 480 else 'near', type=x.shot) for i, x in gi if i is not None])
-            TS.append(stroke_feats(F, S))
-            for d in CFG.get('type_jitter', ()):   # the same strokes moved d frames, like predicted hits that are off by d (same rally only)
-                J = S.copy(); J['i'] = np.clip(J.i + d, 0, len(F) - 1); J = J[F.seg.values[J.i] == J.seg.values]
-                J['src_frame'] = F.src_frame.values[J.i]; TS.append(stroke_feats(F, J))
-        TS = pd.concat(TS); TS = TS[TS.type != 'unknown']; tc = type_cols(TS)  # 'unknown' is never a valid prediction
-        tclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
-                                  colsample_bytree=0.7, random_state=seed, verbose=-1).fit(TS[tc], TS.type, sample_weight=TS.type.map(lambda t: CFG.get('type_w', {}).get(t, 1.0)).values)
-        if CFG.get('pl_stage'):
-            plc = pl_cols(tc); PL = TS[TS.type.isin(['push', 'lift'])]
-            plclf = lgb.LGBMClassifier(n_estimators=CFG['type_n_est'], learning_rate=0.05, num_leaves=CFG['type_leaves'], subsample=0.8, subsample_freq=1,
-                                       colsample_bytree=0.7, random_state=seed, verbose=-1).fit(PL[plc], PL.type)
+        clf, cols, tclf, tc, plclf, plc = fit_fold(tr, gold, seed)
         for m in te:
-            F = frames(m, gold); P = clf.predict_proba(F[cols])
-            sc = f'{WORK}/{m}/scene.npy'
-            if CFG.get('hit_main') and os.path.exists(sc):   # no hits on close-ups/replays (seen by eye: serve hits fired on the opening close-up)
-                z = np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < CFG['hit_main_thr']; P = P.copy(); P[z, 1:] = 0
-            S = decode(F, P)
-            if CFG.get('sameside') and len(S):   # singles: one side cannot hit twice in a row; of two same-side hits closer than sameside label frames keep the likelier
-                N = CFG['sameside']
-                if N == 'auto':   # 0.5th percentile of the gap between two same-side gold strokes (k, k+2) in this fold's training matches
-                    gt = gold[gold.match.isin(tr)].sort_values(['match', 'set', 'rally', 'frame_num'])
-                    N = float((gt.groupby(['match', 'set', 'rally']).frame_num.shift(-2) - gt.frame_num).dropna().quantile(0.005))
-                gv = N * clk(m)[0]
-                while True:
-                    S = S.sort_values('src_frame').reset_index(drop=True); key = S.set.astype(str) + '_' + S.rally.astype(str)
-                    pair = (key.values[1:] == key.values[:-1]) & (S.side.values[1:] == S.side.values[:-1]) & (np.diff(S.src_frame.values) <= gv)
-                    if not pair.any(): break
-                    j = int(np.flatnonzero(pair)[0]); lo = j if S.p.iat[j] < S.p.iat[j + 1] else j + 1
-                    if CFG.get('sameside_flip') and min(S.p.iat[j], S.p.iat[j + 1]) >= CFG['sameside_flip']:
-                        S.loc[lo, 'side'] = {'near': 'far', 'far': 'near'}[S.side.iat[lo]]   # both look like real hits: the side call is the likelier mistake
-                    else: S = S.drop(index=lo)
+            S, _ = predict_match(m, frames(m, gold), (clf, cols, tclf, tc, plclf, plc), tr, gold)
             if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv'); continue
-            S = stroke_feats(F, S); S['type'] = tclf.predict(S[tc])
-            if CFG.get('pl_stage'):   # strokes the type model calls push or lift get re-decided by the contact-blind push v lift model
-                q = S.type.isin(['push', 'lift']).values
-                if q.any(): S.loc[q, 'type'] = plclf.predict(S.loc[q, plc])
-            H = np.load(f'{WORK}/{m}/H.npy'); S['landing_cx'], S['landing_cy'] = landing_xy(F, S, H)
-            if CFG.get('land3d'):   # landing = 3D shuttle position at the receiver's hit (fit end), or floor point for the last stroke
-                import camera
-                sg = np.where(S.side == 'near', -1, 1); last = S.is_last.values == 1
-                lx = np.where(last, S.f3_land_x, S.f3_end_x); ly = 6.7 + sg * np.where(last, S.f3_land_dnet, S.f3_end_dnet)
-                ok = np.isfinite(lx) & np.isfinite(ly); S['landing_cx'] = S.landing_cx.astype(float); S['landing_cy'] = S.landing_cy.astype(float)
-                S.loc[ok, 'landing_cx'] = lx[ok] * camera.U + 25; S.loc[ok, 'landing_cy'] = ly[ok] * camera.U + 150
-            orient = identities(m, F, S); a, b = start_near(m)
-            if CFG.get('ends_rule') or (CFG.get('ends_auto') and not appearance_ok(F, orient)):
-                near_name = {sg: (a if fl == 0 else b) for sg, fl in ends_rule(F, orient).items()}
-            elif orient:
-                o1 = pd.Series(orient); ref = o1[F.loc[F.seg.isin(o1.index)].groupby('seg').set.first() == 1].mode()
-                ref = int(ref.iat[0]) if len(ref) else 0
-                near_name = {sg: (a if o == ref else b) for sg, o in orient.items()}
-            else:
-                near_name = {}
-            S['hitter'] = [ (near_name.get(sg, a) if sd == 'near' else ({a: b, b: a}[near_name.get(sg, a)]))
-                            for sg, sd in zip(S.seg, S.side)]
-            r, o = clk(m); S['frame'] = ((S.src_frame - o) / r).round().astype(int)   # label-clock frame numbers
             S[['set', 'rally', 'frame', 'hitter', 'type', 'side', 'p', 'landing_cx', 'landing_cy']].to_csv(f'{out_dir}/{m}.csv', index=False)
     return out_dir
 

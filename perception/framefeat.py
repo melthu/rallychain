@@ -14,19 +14,33 @@ POSE_SCENE = False   # set by strokes.CFG['pose_scene']
 CLOCKFIX = False     # set by strokes.CFG['clockfix']
 ROOT_ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-def load(match):
+CUT_SEG = 10 ** 6   # seg id given to the frames after a cut (load(..., cut=)): kept so positions stay aligned, never decoded
+
+def load(match, rows=None, cut=None):
+    """rows=(a, b): only framemap positions a..b-1 (one rally window; positions in the result restart at 0).
+    cut=src_frame: frames of the clip after it are blanked (no shuttle, no pose) and moved to seg CUT_SEG, as if the video
+    ended there (cutcheck.py). Defaults: the whole match, nothing cut."""
     W = f'{WORK}/{match}'
     fm = pd.read_csv(f'{W}/framemap.csv'); b = pd.read_csv(f'{W}/rallies_ball.csv').set_index('Frame').reindex(range(len(fm)))
     P = np.load(f'{W}/pose.npz'); kp, feet, box = P['kp'], P['feet'], P['box']
     n = min(len(fm), len(kp)); fm = fm.iloc[:n].copy()
-    if POSE_SCENE and os.path.exists(f'{W}/scene.npy'):   # pose off the main camera (close-ups, low camera) is not court pose
-        sc = np.load(f'{W}/scene.npy'); off = np.r_[sc, np.zeros(max(0, n - len(sc)))][:n] < 0.85
+    sc = np.load(f'{W}/scene.npy') if POSE_SCENE and os.path.exists(f'{W}/scene.npy') else None
+    if rows is not None:
+        a, z = rows; fm = fm.iloc[a:z].copy(); b = b.iloc[a:z].copy(); kp, feet, box = kp[a:z], feet[a:z], box[a:z]; n = len(fm)
+        if sc is not None: sc = np.r_[sc, np.zeros(max(0, z - len(sc)))][a:z]
+    post = np.zeros(n, bool) if cut is None else (fm.src_frame.values > cut)
+    if sc is not None:   # pose off the main camera (close-ups, low camera) is not court pose
+        off = np.r_[sc, np.zeros(max(0, n - len(sc)))][:n] < 0.85
         kp, feet, box = kp.astype(np.float32).copy(), feet.astype(np.float32).copy(), box.astype(np.float32).copy()
         kp[:n][off] = np.nan; feet[:n][off] = np.nan; box[:n][off] = np.nan
+    if post.any():
+        kp, feet, box = kp.astype(np.float32).copy(), feet.astype(np.float32).copy(), box.astype(np.float32).copy()
+        kp[:n][post] = np.nan; feet[:n][post] = np.nan; box[:n][post] = np.nan; b = b.copy(); b.loc[b.index[post], ['Visibility', 'X', 'Y']] = 0
     vis = (b.Visibility.fillna(0).values[:n] > 0)
     F = pd.DataFrame({'src_frame': fm.src_frame.values, 'set': fm.set.values, 'rally': fm.rally.values})
     # segment id: contiguous runs of the same window (rally)
     F['seg'] = (F[['set', 'rally']].diff().abs().sum(1) > 0).cumsum()
+    if post.any(): F.loc[post, 'seg'] = CUT_SEG
     F['vis'] = vis.astype(np.float32)
     for c, s in [('X', IMG_W), ('Y', IMG_H)]:
         F[f's{c.lower()}'] = np.concatenate([_interp(g.values, g.values > 0) for _, g in pd.Series(np.where(vis, b[c].values[:n], 0)).groupby(F.seg.values)]) / s

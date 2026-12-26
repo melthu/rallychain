@@ -128,10 +128,29 @@ def _front_m(C, i, side, fm_):
     j = np.argmin(np.abs(g[:, 1] - 6.7)); ok = np.linalg.norm(g[j] - fm_) < 1.5 and (g[j, 1] - 6.7) * (fm_[1] - 6.7) > 0 and abs(g[j, 1] - 6.7) > 0.3
     return g[j] if ok else fm_
 
-def feats(m, F, S):
-    C = _context(m); cam, dt = C['cam'], C['dt']
+def context_cut(m, a, z, cut=None):
+    """_context(m) for framemap positions a..z-1 only, positions restarting at 0; with cut=src_frame the shuttle and pose
+    after it are blanked, as framefeat.load(m, rows=(a, z), cut=cut) does (cutcheck.py)."""
+    C = dict(_context(m)); post = None
+    if cut is not None:
+        fm = pd.read_csv(f'{framefeat.WORK}/{m}/framemap.csv').iloc[a:z]; post = fm.src_frame.values > cut
+    for k in ('kp', 'box', 'feet', 'rx', 'ry', 'rv'):
+        if C.get(k) is None: continue
+        v = np.asarray(C[k])[a:z].copy()
+        if post is not None and post.any():
+            pp = post[:len(v)]
+            if k == 'rv': v[pp] = False
+            elif k in ('rx', 'ry'): v[pp] = 0
+            else: v = v.astype(np.float32); v[pp] = np.nan
+        C[k] = v
+    return C
+
+def feats(m, F, S, C=None, cache=None):
+    """C, cache: a context from context_cut and an in-memory cache dict (not read from or written to disk)."""
+    mem = cache is not None
+    C = C if C is not None else _context(m); cam, dt = C['cam'], C['dt']
     cp = cache_path(m, framefeat.WORK)
-    cache = pickle.load(open(cp, 'rb')) if os.path.exists(cp) else {}
+    if not mem: cache = pickle.load(open(cp, 'rb')) if os.path.exists(cp) else {}
     sx, sy = F.sx.values * framefeat.IMG_W, F.sy.values * framefeat.IMG_H
     segs = F.seg.values; seg_index = {sg: idx for sg, idx in F.groupby('seg').indices.items()}
     S = S.reset_index(drop=True); keys, todo, seen = [], [], set()
@@ -191,6 +210,6 @@ def feats(m, F, S):
                               f3_land_x=float(Pe[k_, 0]), f3_land_t=k_ * dt, f3_dur=len(P) * dt, f3_rms=ft['rms_px'], f3_nvis=int(fl['vis'].sum()),
                               f3_hit_dnet=float(-sgn * (x[1] - 6.7)), f3_x0=float(x[0]), f3_y0=float(x[1]),
                               f3_med_px_toland=float(np.median(e[m_])) if m_.any() else np.nan, f3_ends_net=float((Se[:k_ + 1] == 1).any()))
-    pickle.dump(cache, open(cp, 'wb'))
+    if not mem: pickle.dump(cache, open(cp, 'wb'))
     rows = [cache.get(k) or {} for k in keys]
     return pd.DataFrame(rows, columns=COLS).astype(float)
