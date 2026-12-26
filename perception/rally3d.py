@@ -14,10 +14,10 @@ MB3D = None   # dir of MotionBERT 3D joints (<match>_mb3d.npz): contact prior fr
 FEW = 0   # last flight with fewer tracked points than this: stop at the last tracked point instead of extrapolating
 BRIDGE = 0   # last flight: keep the track across gaps up to this many frames (the shuttle often reappears near its landing)
 ANKLE_Z = 0.0   # >0 (or a (near, far) pair): the front-ankle point is cast to this height with the camera instead of mapped onto the floor by H
-HIGH_FOOT = None   # z: a contact higher than z (from the front-ankle plane) uses the plane through the mean feet instead (overheads are hit above the body, not over the front foot)
-GROUND_WIN = None   # frames: for a near-side high contact, take the feet closest to the camera within +-GROUND_WIN frames (feet on the ground before takeoff or after landing; an airborne ankle projects toward the net)
-HIGH_W = 1.0   # contact-prior weight multiplier in the whole-rally refit for contacts higher than HIGH_FOOT (or 1.8 m)
-REACH = None   # (r, z1): low contacts are reached in front of the feet: move the hitter plane r*(1 - z/z1) m toward the net (z = contact height from the feet plane, none above z1)
+HIGH_FOOT = 1.8   # adopted 2026-12-26; z: a contact higher than z (from the front-ankle plane) uses the plane through the mean feet instead (overheads are hit above the body, not over the front foot)
+GROUND_WIN = 8   # adopted 2026-12-26; frames: for a near-side high contact, take the feet closest to the camera within +-GROUND_WIN frames (feet on the ground before takeoff or after landing; an airborne ankle projects toward the net)
+HIGH_W = 10.0   # adopted 2026-12-26; contact-prior weight multiplier in the whole-rally refit for contacts higher than HIGH_FOOT (or 1.8 m)
+REACH = (0.5, 1.5)   # adopted 2026-12-26; (r, z1): low contacts are reached in front of the feet: move the hitter plane r*(1 - z/z1) m toward the net (z = contact height from the feet plane, none above z1)
 ANKLE_PX = None   # (near, far): move the ankle pixel down by this share of the player's box height before mapping (pose keypoints sit above the sole, more on the small far player)
 FRONT_FOOT = True   # contact plane through the hitter's front ankle (closest to the net) instead of the feet midpoint
 JOINT = True   # refit the rally jointly with shared contacts (physics.fit_joint)   # last flight: cut the track where the shuttle stops moving   # CHAIN: next flight starts at this flight's fitted end (shared contact point)
