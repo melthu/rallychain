@@ -8,7 +8,8 @@ hit and the player's own hit, scored at the last step at least 0.1 s ("hit") and
 0.1 s apart. Nothing read at the contact itself, no shot types, player names or earlier rallies. --memory: steps the time
 attention reaches back (0 = whole rally). The read-out is told the seconds left until the hit, as every other model
 here is by its cutoff; it is hidden in 30% of training steps, and
-forecasts made without it are saved as <moment>_untold: the live case, where nobody knows when the hit will come. Saves P (18 types) and dir_head per fold and moment; --merge scores them.
+forecasts made without it are saved as <moment>_untold: the live case, where nobody knows when the hit will come. --pre: a first stage on
+the same matches that only learns where players and shuttle will be up to 1 s later, before the call is trained. Saves P (18 types) and dir_head per fold and moment; --merge scores them.
 """
 import argparse
 import os
@@ -34,6 +35,8 @@ from rallychain.splits import N_FOLDS, assert_no_canary, assert_no_test  # noqa:
 from rallychain.xhat_gap import label_table  # noqa: E402
 
 LEADS, NB, AHEAD = {"hit": 0.1, "early": 0.3}, 24, 3
+FAR_AHEAD = (1, 3, 6, 10)                        # steps ahead the first stage (--pre) has to say where everything will be
+TRACK = [(0, [0, 1, *range(4, 30)]), (1, [0, 1, *range(4, 30)]), (2, [8, 9, 10, 11])]   # its targets in the tokens: feet and joints of both players, sight line to the shuttle
 DIV = np.array([1.5, 3.0, 1.5, 5.0, 8.0, 5.0])   # rough scales of shuttle x, y, z and speeds
 
 
@@ -82,8 +85,11 @@ def load(a):
             read[m][t] = (me, u[-1]) if len(u) else (me, s[0])
         Y[me, use] = t; left[me, use] = lead[np.searchsorted(s, use)]
     V = np.where(D["good"][:, None], D["F"][np.maximum(hit, 0)][:, 3:6], np.nan) if "good" in D else np.where(((hit >= 0) & D["usable"][np.maximum(hit, 0)])[:, None], F[np.maximum(hit, 0)][:, 3:6], np.nan)
+    # next hit perception found after each step, and whose it is (first stage only)
+    follow = np.full(n, np.nan); follow_far = np.zeros(n, bool); jn = h + 1; ok = np.flatnonzero((h >= 0) & (jn < len(X))); ok = ok[rid[jn[ok]] == rid[h[ok]]]
+    follow[ok] = np.maximum((fr[jn[ok]] - L["frame"][ok]) / fps[jn[ok]], 0); follow_far[ok] = far[jn[ok]]
     last = np.array([max([-1] + [read["hit"][t, 1] for t in ts]) for ts in pd.Series(np.arange(N)).groupby(np.searchsorted(st, read["hit"][:, 1], "right") - 1).apply(list).reindex(range(len(st))).apply(lambda v: v if isinstance(v, list) else [])])
-    return dict(D, view=view, st=st, end=last + 1, Y=Y, left=left, read=read, yd=yd, V=V, rally_match=L["matches"][L["match"][st]]), lab
+    return dict(D, view=view, st=st, stop=en, next=follow, next_far=follow_far, end=last + 1, Y=Y, left=left, read=read, yd=yd, V=V, rally_match=L["matches"][L["match"][st]]), lab
 
 
 def fit(D, f, a):
@@ -94,26 +100,62 @@ def fit(D, f, a):
     B = torch.tensor(np.where(np.isfinite(V).all(1)[:, None], np.stack([np.digitize(V[:, c], edge[c]) for c in range(3)], 1), -1))
     net = RallyNet([t.shape[1] for t in D["view"][0][0]], D["view"][0][1].shape[1], a.d, a.blocks, drop=a.drop, memory=a.memory, bins=NB)
 
-    def batches(rs, shuffle):
-        p = np.array([(r, v) for r in rs for v in (0, 1)]); n = (D["end"] - D["st"])[p[:, 0]]; o = np.argsort(n * (rng.uniform(0.85, 1.15, len(n)) if shuffle else 1)); out, c = [], []
+    def batches(rs, shuffle, end=D["end"]):
+        p = np.array([(r, v) for r in rs for v in (0, 1)]); n = (end - D["st"])[p[:, 0]]; o = np.argsort(n * (rng.uniform(0.85, 1.15, len(n)) if shuffle else 1)); out, c = [], []
         for i in o:
             if c and (len(c) + 1) * max(n[i], max(n[c])) > a.batch:
                 out.append(p[c]); c = []
             c.append(i)
         out.append(p[c]); return [out[i] for i in rng.permutation(len(out))] if shuffle else out
 
-    def get(b):
-        T = max(D["end"][r] - D["st"][r] for r, _ in b); tok = [torch.zeros(len(b), T, t.shape[1]) for t in D["view"][0][0]]; ix = torch.full((len(b), T), -1)
+    def get(b, end=D["end"]):
+        T = max(end[r] - D["st"][r] for r, _ in b); tok = [torch.zeros(len(b), T, t.shape[1]) for t in D["view"][0][0]]; ix = torch.full((len(b), T), -1)
         for i, (r, v) in enumerate(b):
-            s, e = D["st"][r], D["end"][r]; ix[i, :e - s] = torch.arange(s, e)
+            s, e = D["st"][r], end[r]; ix[i, :e - s] = torch.arange(s, e)
             for k, t in enumerate(D["view"][v][0]):
                 tok[k][i, :e - s] = torch.from_numpy(t[s:e])
         return tok, ix, torch.tensor(b[:, 1])
 
+    def blur(tok, k):                        # hide whole tokens for a moment, blur the numbers a little, as a noisy detector would
+        return [(t + 0.3 * k * torch.randn_like(t) * (t != 0)) * (torch.rand(t.shape[0], t.shape[1], 1) > k) for t in tok] if k and net.training else tok
+
+    def hide(tok, k):                        # and lose one object for a stretch of up to a second
+        B, T = tok[0].shape[:2]; at = torch.arange(T)
+        for t in tok if k and net.training else ():
+            for _ in range(max(1, T // 50)):
+                s = torch.randint(0, T, (B, 1)); t *= ~((at >= s) & (at < s + torch.randint(3, 11, (B, 1))) & (torch.rand(B, 1) < 2 * k))[..., None]
+        return tok
+
+    def pretrain():
+        """First stage, no call labels: from the rally so far, where both players' joints and the shuttle will be 0.1 to 1 s
+        from now, and when and whose the next hit is. Every step of the training matches; the held-out fold is left out."""
+        rs = [np.flatnonzero(np.isin(rm, [m for m in ms if (m in es) == e])) for e in (False, True)]; ahead = torch.nn.Linear(2 * a.d, len(FAR_AHEAD) * sum(len(c) for _, c in TRACK)); par = [*net.parameters(), *ahead.parameters()]
+        n = len(batches(rs[0], True, D["stop"])); opt = torch.optim.AdamW(par, lr=a.lr, weight_decay=0.05); sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / 300) * max(0.03, 0.5 * (1 + np.cos(np.pi * min(1, s / (n * a.pre))))))
+
+        def step(b):
+            tok, ix, v = get(b, D["stop"]); now = torch.cat([tok[k][..., c] for k, c in TRACK], -1); on = ix >= 0; T = now.shape[1]
+            h = net(hide(blur(tok, a.pre_aug), a.pre_aug)); out = ahead(h).chunk(len(FAR_AHEAD), -1); L = {}
+            for o, k in zip(out, FAR_AHEAD):     # zero = not seen
+                if T > k:
+                    y1, y0 = now[:, k:], now[:, :-k]; m = (y1 != 0) & (y0 != 0); L[f"+{k / 10}"] = Fn.smooth_l1_loss(o[:, :-k][m], (y1 - y0)[m], beta=0.3)
+            vn, xn = v[:, None].expand(-1, T)[on].numpy(), ix[on].numpy(); u = D["next"][xn]; o = np.isfinite(u); mine = D["next_far"][xn] == (vn == 1)
+            L["hit"] = 0.1 * Fn.cross_entropy(net.out_hit(h[on][torch.from_numpy(o)]), torch.from_numpy(np.minimum(u[o] * 10, 20).astype(int) + 21 * mine[o])); return L
+        for ep in range(a.pre):
+            said = []
+            for e in (0, 1):
+                net.train(e == 0); run = {}; bs = batches(rs[e], e == 0, D["stop"])
+                with torch.set_grad_enabled(e == 0):
+                    for b in bs:
+                        L = step(b)
+                        if e == 0:
+                            opt.zero_grad(); sum(L.values()).backward(); torch.nn.utils.clip_grad_norm_(par, 1.0); opt.step(); sch.step()
+                        for k, u in L.items():
+                            run[k] = run.get(k, 0) + float(u) / len(bs)
+                said.append(" ".join(f"{k} {u:.3f}" for k, u in run.items()))
+            print(f"   first stage {ep} inner {said[1]} | train {said[0]} ({time.time() - T0:.0f}s)", flush=True)
+
     def loss(b):
-        tok, ix, v = get(b)
-        if a.aug and net.training:           # hide whole tokens for a moment, blur the numbers a little, as a noisy detector would
-            tok = [(t + 0.3 * a.aug * torch.randn_like(t) * (t != 0)) * (torch.rand(t.shape[0], t.shape[1], 1) > a.aug) for t in tok]
+        tok, ix, v = get(b); tok = blur(tok, a.aug)
         on = ix >= 0; vv = v[:, None].expand(-1, on.shape[1]).numpy(); xx = ix.clamp(min=0).numpy(); tell = torch.from_numpy(np.where(on.numpy(), D["left"][vv, xx], np.nan)); tell[torch.rand(tell.shape) < 0.3] = torch.nan
         h = net(tok, tell); h, ix = h[on], ix[on]; v = v[:, None].expand(-1, on.shape[1])[on]; vn, xn = v.numpy(), ix.numpy()
         t = D["Y"][vn, xn]; m = torch.from_numpy(t >= 0); t = torch.from_numpy(t)[m]; w = torch.from_numpy(np.where(D["left"][vn, xn] <= 0.55, 1.0, a.far).astype(np.float32))[m]; g = h[m]; W = w.sum()
@@ -147,7 +189,10 @@ def fit(D, f, a):
 
     def score(o, ids):
         P, Q, S = o; ids = ids[S[ids]]; k = ids[D["yd"][ids] >= 0]; return -np.log(P[ids, D["y"][ids]] + 1e-9).mean(), -np.log(Q[k, D["y"][k], D["yd"][k]] + 1e-9).mean()
-    n = len(batches(sets[0], True)); opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=0.05); sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / 300) * max(0.03, 0.5 * (1 + np.cos(np.pi * min(1, s / (n * a.epochs))))))
+    if a.pre:
+        pretrain()
+    old = [w for k, w in net.named_parameters() if k.startswith(("inp", "kind", "blocks", "norm"))]; new = [w for k, w in net.named_parameters() if not k.startswith(("inp", "kind", "blocks", "norm"))]
+    n = len(batches(sets[0], True)); opt = torch.optim.AdamW([dict(params=old, lr=a.lr * (a.keep if a.pre else 1)), dict(params=new)], lr=a.lr, weight_decay=0.05); sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / 300) * max(0.03, 0.5 * (1 + np.cos(np.pi * min(1, s / (n * a.epochs))))))
     ei = np.flatnonzero(np.isin(D["match"], list(es))); best, bad = 1e9, 0
     for ep in range(a.epochs):
         net.train(); run = {}
@@ -176,6 +221,7 @@ def main():
     ap.add_argument("--heads", nargs="*", default=["flight", "motion"], choices=["flight", "motion", "hit"]); ap.add_argument("--memory", type=int, default=0)
     ap.add_argument("--d", type=int, default=64); ap.add_argument("--blocks", type=int, default=2); ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--aug", type=float, default=0.1)
     ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--batch", type=int, default=1500, help="steps in a batch"); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--patience", type=int, default=5)
+    ap.add_argument("--pre", type=int, default=0, help="epochs of a first stage that only learns how players and shuttle move"); ap.add_argument("--pre-aug", type=float, default=0.1); ap.add_argument("--keep", type=float, default=0.5, help="learning rate of the pretrained part, as a share of the rest")
     ap.add_argument("--far", type=float, default=0.05, help="weight of steps more than half a second before the hit"); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true")
     a = ap.parse_args(); torch.set_num_threads(a.threads); D, lab = load(a); y, fold = D["y"], D["fold"]
     print(f"{len(y)} targets, {(D['end'] > D['st']).sum()} rallies, {(D['Y'] >= 0).sum()} training steps ({time.time() - T0:.0f}s)", flush=True); bases = {m: f"results/oof/eval/g1/rallynet@{a.tag}_{m}/A_s{a.seed}" for m in LEADS}; bases.update({f"{m}_untold": f"results/oof/eval/g1/rallynet@{a.tag}_{m}_untold/A_s{a.seed}" for m in LEADS})
