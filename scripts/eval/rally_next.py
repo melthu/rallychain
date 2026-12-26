@@ -139,7 +139,7 @@ def fit(D, f, a):
                 if T > k:
                     y1, y0 = now[:, k:], now[:, :-k]; m = (y1 != 0) & (y0 != 0); L[f"+{k / 10}"] = Fn.smooth_l1_loss(o[:, :-k][m], (y1 - y0)[m], beta=0.3)
             vn, xn = v[:, None].expand(-1, T)[on].numpy(), ix[on].numpy(); u = D["next"][xn]; o = np.isfinite(u); mine = D["next_far"][xn] == (vn == 1)
-            L["hit"] = 0.1 * Fn.cross_entropy(net.out_hit(h[on][torch.from_numpy(o)]), torch.from_numpy(np.minimum(u[o] * 10, 20).astype(int) + 21 * mine[o])); return L
+            L["hit"] = 0.1 / max(o.sum(), 1) * Fn.cross_entropy(net.out_hit(h[on][torch.from_numpy(o)]), torch.from_numpy(np.minimum(u[o] * 10, 20).astype(int) + 21 * mine[o]), reduction="sum"); return L
         for ep in range(a.pre):
             said = []
             for e in (0, 1):
