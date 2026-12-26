@@ -58,10 +58,42 @@ def _warm(m):
                            side='far' if x.player_location_cy < 480 else 'near', type=x.shot) for i, x in gi if i is not None])
     strokes.stroke_feats(F, S); return m
 
+THREADS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS')
+def _one_thread():   # spawned workers inherit the environment: one BLAS/OpenMP thread each, so procs x threads fits the cores
+    old = {v: os.environ.get(v) for v in THREADS}; os.environ.update({v: '1' for v in THREADS}); return old
+def _restore(old):
+    for v, x in old.items():
+        if x is None: os.environ.pop(v, None)
+        else: os.environ[v] = x
+
 def warm(ms, over, ankle, procs):
-    t0 = time.time()
-    with mp.get_context('spawn').Pool(procs, initializer=_init, initargs=(over, ankle, None)) as pool:
-        for n, m in enumerate(pool.imap_unordered(_warm, ms)): print('warm', n + 1, 'of', len(ms), m[:30], round(time.time() - t0), 's', flush=True)
+    t0 = time.time(); old = _one_thread()
+    try:
+        with mp.get_context('spawn').Pool(procs, initializer=_init, initargs=(over, ankle, None)) as pool:
+            for n, m in enumerate(pool.imap_unordered(_warm, ms)): print('warm', n + 1, 'of', len(ms), m[:30], round(time.time() - t0), 's', flush=True)
+    finally: _restore(old)
+
+def _whole_rows(task):
+    """Worker: one match's strokes, exactly as strokes.run's per-match loop makes them (models of its fold)."""
+    m, f, tr = task; gold = load_strokes(); M = _models(f)
+    S, _ = strokes.predict_match(m, strokes.frames(m, gold), M, tr, gold); return m, S
+
+def run_parallel(split='A', seed=0, name='v0', matches=None, over=None, ankle=None, procs=None):
+    """strokes.run with the 3D flight fits and the per-match predictions spread over procs worker processes; same CSVs."""
+    over = over or {}; procs = procs or os.cpu_count(); ms = matches or strokes.ready()
+    out_dir = f'{strokes.ROOT}/data/pred/{name}/{split}{seed}'; os.makedirs(out_dir, exist_ok=True); mdir = f'{out_dir}_models'
+    warm(ms, over, ankle, procs)
+    fold, gold = fit_models(ms, ms, split, seed, mdir)
+    tasks = [(m, fold[m], [x for x in ms if fold[x] != fold[m]]) for m in ms if any(fold[x] != fold[m] for x in ms)]
+    old = _one_thread(); t0 = time.time()
+    try:
+        with mp.get_context('spawn').Pool(procs, initializer=_init, initargs=(over, ankle, mdir)) as pool:
+            for n, (m, S) in enumerate(pool.imap_unordered(_whole_rows, tasks)):
+                if not len(S): pd.DataFrame().to_csv(f'{out_dir}/{m}.csv')
+                else: S[['set', 'rally', 'frame', 'hitter', 'type', 'side', 'p', 'landing_cx', 'landing_cy']].to_csv(f'{out_dir}/{m}.csv', index=False)
+                print('predict', n + 1, 'of', len(tasks), m[:30], round(time.time() - t0), 's', flush=True)
+    finally: _restore(old)
+    return out_dir
 
 def fit_models(ms, targets, split, seed, model_dir):
     gold = load_strokes(); fold = dict(zip(strokes.FOLDS.match, strokes.FOLDS[f'fold_{split.lower()}'])); os.makedirs(model_dir, exist_ok=True)
@@ -111,15 +143,17 @@ def summarize(R):
     return s
 
 if __name__ == '__main__':
-    ap = argparse.ArgumentParser(); ap.add_argument('mode', choices=['check', 'export']); ap.add_argument('over', default='{}')
+    ap = argparse.ArgumentParser(); ap.add_argument('mode', choices=['check', 'export', 'warm']); ap.add_argument('over', default='{}')
     ap.add_argument('--split', default='A'); ap.add_argument('--seed', type=int, default=0); ap.add_argument('--matches', default='')
     ap.add_argument('--rallies', type=int, default=30); ap.add_argument('--min_hits', type=int, default=4); ap.add_argument('--offsets', default='0,-0.3')
     ap.add_argument('--out', required=True); ap.add_argument('--models', default=None); ap.add_argument('--ankle_px', default='')
-    ap.add_argument('--procs', type=int, default=os.cpu_count()); ap.add_argument('--pick_seed', type=int, default=20261226)
+    ap.add_argument('--procs', type=int, default=os.cpu_count()); ap.add_argument('--pick_seed', type=int, default=20261226); ap.add_argument('--part', default='0/1')
     a = ap.parse_args(); over = json.loads(a.over); ankle = [float(x) for x in a.ankle_px.split(',')] if a.ankle_px else None
     setup(over, ankle); os.makedirs(a.out, exist_ok=True); mdir = a.models or f'{a.out}/models'; _W['dir'] = mdir
     ms = strokes.ready(); targets = [m for m in a.matches.split(',') if m] or ms
     assert set(targets) <= set(ms), sorted(set(targets) - set(ms))
+    if a.mode == 'warm':   # gold-stroke 3D flight caches only, for part i/n of the matches (shared by later runs)
+        i, n = map(int, a.part.split('/')); warm(targets[i::n], over, ankle, a.procs); raise SystemExit(0)
     canary = set(pd.read_csv(f'{ROOT}/splits/canary_matches.csv').iloc[:, 0]) if os.path.exists(f'{ROOT}/splits/canary_matches.csv') else set()
     if a.mode == 'check': assert not set(targets) & canary, 'check runs on tuning matches only'
     if not a.models: warm(ms, over, ankle, a.procs)   # 3D flight caches of every match in parallel (fit_fold reads them)

@@ -12,7 +12,9 @@ def run_all(model, over, seeds=(0, 1, 2), splits=('A', 'B')):
     ms = strokes.ready(); strokes.CFG.update(over); G = evaluate.gold_table(); G = G[G.match.isin(ms)]
     for sp in splits:
         for sd in seeds:
-            d = strokes.run(sp, sd, f'{model}', ms)
+            if int(os.environ.get('HC_PROCS', '0')) > 1:   # flight fits and per-match predictions in worker processes (same CSVs)
+                import cutcheck; d = cutcheck.run_parallel(sp, sd, f'{model}', ms, over, None, int(os.environ['HC_PROCS']))
+            else: d = strokes.run(sp, sd, f'{model}', ms)
             pred = {os.path.basename(f)[:-4]: pd.read_csv(f) for f in glob.glob(f'{d}/*.csv')}
             r = evaluate.score(pred, sp, gold=G)
             ledger.append('run', goal='g6', model=model, split=sp, seed=sd, cfg=dict(strokes.CFG), matches=len(ms),
