@@ -5,13 +5,17 @@ Tokens at a step: me, opponent, shuttle, in the frame of the player whose next s
 twice, once from either side. Time attention is causal and reaches `memory` steps back, so every step is a forecast made
 with what had been seen by then. Heads (each optional): call = shot type, direction given the type; flight = launch
 elevation, speed and direction in bins given the type; motion = where feet and shuttle are next and where the whole
-flight later puts the shuttle now (training only); hit = time until the next hit and whose it is.
+flight later puts the shuttle now (training only); hit = chance that the next hit comes in each 0.1 s from now, by whom, or that
+the rally is over.
 """
 from __future__ import annotations
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as Fn
+
+
+HIT_BINS = 21                            # 0.1 s each, the last one = 2 s or more
 
 
 def rotate(q, pos):                      # rotary time code on (B, heads, T, dim)
@@ -55,15 +59,20 @@ class RallyNet(nn.Module):
         self.now = nn.Sequential(nn.Linear(sum(sizes) + 4, 3 * d), nn.GELU(), nn.Dropout(drop), nn.Linear(3 * d, D))   # straight path from the moment's own tokens
         self.out_type = nn.Linear(D, n_types); self.te = nn.Embedding(n_types, D)
         head = lambda n: nn.Sequential(nn.Linear(D, d), nn.GELU(), nn.Dropout(drop), nn.Linear(d, n))  # noqa: E731
-        self.out_dir, self.out_flight, self.out_motion, self.out_hit = head(3), head(3 * bins), head(n_motion), head(42)
+        self.out_dir, self.out_flight, self.out_motion, self.out_hit = head(3), head(3 * bins), head(n_motion), head(2 * HIT_BINS + 1)
 
     def forward(self, tok, lead=None):
         """tok: list of (B, T, size), padded at the end. lead (B, T): seconds until the hit asked about, NaN = not told.
         It only reaches the read-out of its own step, never the attention."""
-        lead = torch.full(tok[0].shape[:2], torch.nan) if lead is None else lead; on = torch.isfinite(lead); u = torch.nan_to_num(lead)
-        lead = torch.stack([on.float(), u * on, torch.exp(-u / 0.1) * on, torch.exp(-u / 0.3) * on], -1)
+        return self.read(self.look(tok), torch.cat(tok, -1), torch.full(tok[0].shape[:2], torch.nan) if lead is None else lead)
+
+    def look(self, tok):
         T = tok[0].shape[1]; i = torch.arange(T); ago = i[:, None] - i; mask = (ago >= 0) & ((ago < self.memory) if self.memory else True)
         z = torch.stack([f(t) for f, t in zip(self.inp, tok)], 2) + self.kind
         for b in self.blocks:
             z = b(z, mask, i.float())
-        return self.mix(torch.cat([self.norm(z).flatten(2), lead], -1)) + self.now(torch.cat(tok + [lead], -1))              # (B, T, 2d)
+        return self.norm(z).flatten(2)
+
+    def read(self, z, raw, lead):
+        on = torch.isfinite(lead); u = torch.nan_to_num(lead); lead = torch.stack([on.float(), u * on, torch.exp(-u / 0.1) * on, torch.exp(-u / 0.3) * on], -1)
+        return self.mix(torch.cat([z, lead], -1)) + self.now(torch.cat([raw, lead], -1))              # (..., 2d)
