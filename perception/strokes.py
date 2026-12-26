@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, no_rally_len=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, no_rally_len=False, hit_main_thr=0.85, no_seg_time=False, hit_ignore_bad=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -22,14 +22,23 @@ _cache = {}
 def frames(m, gold):
     if m not in _cache:
         framefeat.POSE_SCENE = CFG.get('pose_scene', False); framefeat.CLOCKFIX = CFG.get('clockfix', False); camera.FIT = CFG.get('camfit', False); F = framefeat.load(m); g = gold[gold.match == m]; c = framefeat.clock(m, g, F)
-        F = framefeat.gold_targets(F, g, c); F['match'] = m; _cache[m] = F
+        F = framefeat.gold_targets(F, g, c)
+        if CFG.get('hit_ignore_bad'):   # ShuttleSet placeholders (strokes sharing one frame in a rally, or 'unknown' with no player location): neither hit nor non-hit in hit training
+            bad = g[g.duplicated(['set', 'rally', 'frame_num'], keep=False) | ((g.type == '未知球種') & g.player_location_cy.isna())]
+            F['y'] = F.y.astype(np.int8); y = F.y.values.copy(); idx = pd.Series(np.arange(len(F)), index=F.src_frame.values)
+            for r in bad.itertuples():
+                f = int(round(r.frame_num * c[0])) + c[1]
+                for d in range(-3, 4):
+                    if f + d in idx.index: y[idx[f + d]] = -1
+            F['y'] = y
+        F['match'] = m; _cache[m] = F
     return _cache[m]
 
 def fit_hit(ms, gold, seed):
     rng = np.random.default_rng(seed); parts = []
     for m in ms:
-        F = frames(m, gold); keep = (F.y > 0) | (rng.random(len(F)) < CFG['neg_keep']); parts.append(F[keep])
-    T = pd.concat(parts); cols = framefeat.feature_cols(T)
+        F = frames(m, gold); keep = (F.y > 0) | ((F.y == 0) & (rng.random(len(F)) < CFG['neg_keep'])); parts.append(F[keep])
+    T = pd.concat(parts); cols = [c for c in framefeat.feature_cols(T) if not (CFG.get('no_seg_time') and c in ('t_in_seg', 't_to_end'))]   # position in the clip: learns where ShuttleSet clips start/end
     clf = lgb.LGBMClassifier(n_estimators=CFG['n_est'], learning_rate=CFG['lr'], num_leaves=CFG['leaves'], subsample=0.8, subsample_freq=1,
                              colsample_bytree=0.7, random_state=seed, verbose=-1)
     clf.fit(T[cols], T.y); return clf, cols
@@ -264,7 +273,7 @@ def run(split='A', seed=0, name='v0', matches=None):
             F = frames(m, gold); P = clf.predict_proba(F[cols])
             sc = f'{WORK}/{m}/scene.npy'
             if CFG.get('hit_main') and os.path.exists(sc):   # no hits on close-ups/replays (seen by eye: serve hits fired on the opening close-up)
-                z = np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < 0.85; P = P.copy(); P[z, 1:] = 0
+                z = np.load(sc); z = np.r_[z, np.ones(max(0, len(F) - len(z)))][:len(F)] < CFG['hit_main_thr']; P = P.copy(); P[z, 1:] = 0
             S = decode(F, P)
             if CFG.get('sameside') and len(S):   # singles: one side cannot hit twice in a row; of two same-side hits closer than sameside label frames keep the likelier
                 N = CFG['sameside']
