@@ -51,14 +51,19 @@ class RallyNet(nn.Module):
         super().__init__()
         self.memory = memory; self.inp = nn.ModuleList([nn.Sequential(nn.Linear(s, d), nn.GELU(), nn.Linear(d, d)) for s in sizes])
         self.kind = nn.Parameter(torch.randn(len(sizes), d) * 0.02); self.blocks = nn.ModuleList([Block(d, heads, drop) for _ in range(blocks)])
-        self.norm = nn.LayerNorm(d); D = 2 * d; self.mix = nn.Sequential(nn.Linear(len(sizes) * d, D), nn.GELU(), nn.Dropout(drop))
+        self.norm = nn.LayerNorm(d); D = 2 * d; self.mix = nn.Sequential(nn.Linear(len(sizes) * d + 4, D), nn.GELU(), nn.Dropout(drop))
+        self.now = nn.Sequential(nn.Linear(sum(sizes) + 4, 3 * d), nn.GELU(), nn.Dropout(drop), nn.Linear(3 * d, D))   # straight path from the moment's own tokens
         self.out_type = nn.Linear(D, n_types); self.te = nn.Embedding(n_types, D)
         head = lambda n: nn.Sequential(nn.Linear(D, d), nn.GELU(), nn.Dropout(drop), nn.Linear(d, n))  # noqa: E731
         self.out_dir, self.out_flight, self.out_motion, self.out_hit = head(3), head(3 * bins), head(n_motion), head(42)
 
-    def forward(self, tok):                                   # list of (B, T, size), padded at the end
+    def forward(self, tok, lead=None):
+        """tok: list of (B, T, size), padded at the end. lead (B, T): seconds until the hit asked about, NaN = not told.
+        It only reaches the read-out of its own step, never the attention."""
+        lead = torch.full(tok[0].shape[:2], torch.nan) if lead is None else lead; on = torch.isfinite(lead); u = torch.nan_to_num(lead)
+        lead = torch.stack([on.float(), u * on, torch.exp(-u / 0.1) * on, torch.exp(-u / 0.3) * on], -1)
         T = tok[0].shape[1]; i = torch.arange(T); ago = i[:, None] - i; mask = (ago >= 0) & ((ago < self.memory) if self.memory else True)
         z = torch.stack([f(t) for f, t in zip(self.inp, tok)], 2) + self.kind
         for b in self.blocks:
             z = b(z, mask, i.float())
-        return self.mix(self.norm(z).flatten(2))              # (B, T, 2d)
+        return self.mix(torch.cat([self.norm(z).flatten(2), lead], -1)) + self.now(torch.cat(tok + [lead], -1))              # (B, T, 2d)

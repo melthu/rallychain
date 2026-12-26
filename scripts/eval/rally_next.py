@@ -6,7 +6,8 @@
 Targets, folds and inner early-stop matches as scripts/eval/flight_next.py. Trained on every step between the opponent's
 hit and the player's own hit, scored at the last step at least 0.1 s ("hit") and 0.3 s ("early") before it; steps are
 0.1 s apart. Nothing read at the contact itself, no shot types, player names or earlier rallies. --memory: steps the time
-attention reaches back (0 = whole rally). Saves P (18 types) and dir_head per fold and moment; --merge scores them.
+attention reaches back (0 = whole rally). The read-out is told the seconds left until the hit, as every other model
+here is by its cutoff; it is hidden in 30% of training steps, and the score without it is printed too. Saves P (18 types) and dir_head per fold and moment; --merge scores them.
 """
 import argparse
 import os
@@ -46,6 +47,10 @@ def load(a):
     h = L["hit"]; F = np.where(D["usable"][:, None], X[FLIGHT].to_numpy(float), np.nan); later = np.full((n, 3), np.nan); dur = X.f3_dur.to_numpy(float)
     ok = np.flatnonzero((h >= 0) & np.isfinite(F[np.maximum(h, 0)]).all(1) & (L["since"] <= dur[np.maximum(h, 0)])); p0, v0 = flight_vec(F[h[ok]]); s = np.where(far[h[ok]], -1.0, 1.0)
     later[ok] = simulate(p0, v0, t=L["since"][ok], tmax=3.2, dt=1 / 60)["at_t"] * np.c_[s, s, np.ones(len(ok))]
+    # the flight before the one in the air, complete by now: launch and end point in court axes
+    j = h - 1; rid = X.rally_id.to_numpy(); ok = np.flatnonzero((h >= 1) & (rid[np.maximum(j, 0)] == rid[np.maximum(h, 0)])); ok = ok[np.isfinite(F[j[ok]]).all(1)]
+    done = np.full((n, 9), np.nan); p0, v0 = flight_vec(F[j[ok]]); s = np.where(far[j[ok]], -1.0, 1.0)[:, None]; e = X[["end_x", "end_past", "end_z"]].to_numpy(float)[j[ok]]
+    done[ok] = np.c_[p0 * np.c_[s, s, s ** 2], v0 * np.c_[s, s, s ** 2], e[:, :1], e[:, 1:2] * s, e[:, 2:]]
     first = np.isin(np.arange(n), st); prev = lambda v: np.where(first.reshape((-1,) + (1,) * (v.ndim - 1)), np.nan, np.roll(v, 1, 0))  # noqa: E731
     by_far = np.where(h >= 0, far[np.maximum(h, 0)], False); view = []
     for me in (0, 1):                                    # the rally from the near and from the far player's side
@@ -53,9 +58,12 @@ def load(a):
         for p in (me, 1 - me):
             f = L["feet"][:, p] * g; tok.append(np.concatenate([f / 3, (f - prev(f)) * 3, (L["body"][:, p] * [g, 1.0]).reshape(n, -1) * 2, np.isfinite(L["body"][:, p, :, :1]).mean(1)], 1))
         S = L["shuttle"][:, :6] * [g, g, 1, g, g, 1]; W = L["sight"][:, [2, 3, 0, 1] if me else [0, 1, 2, 3]] * [g, 1, g, 1]
-        tok.append(np.c_[S / DIV, L["shuttle"][:, 6:] / 2, np.minimum(L["since"], 3)[:, None], W / 3, W - prev(W), L["seen"], np.isfinite(S[:, 0]), h >= 0, (by_far == me) & (h >= 0)])
+        tok.append(np.c_[S / DIV, L["shuttle"][:, 6:] / 2, np.minimum(L["since"], 3)[:, None], W / 3, W - prev(W), done * np.tile([g, g, 1], 3) / np.r_[DIV, DIV[:3]], np.isfinite(done[:, 0]), L["seen"], np.isfinite(S[:, 0]), h >= 0, (by_far == me) & (h >= 0)])
         nxt = lambda v: np.where((np.arange(n) + AHEAD < en[np.searchsorted(st, np.arange(n), "right") - 1])[:, None], np.roll(v, -AHEAD, 0) - v, np.nan)  # noqa: E731
         m = np.c_[nxt(L["feet"][:, me] * g), nxt(L["feet"][:, 1 - me] * g), nxt(W) / 2, later * [g, g, 1] / DIV[:3]]
+        if me == 0:                                      # one scale for both sides, from the rally's own spread (no labels)
+            sc = [(np.nanmean(t, 0), np.nanstd(t, 0) + 1e-3) for t in tok]
+        tok = [(t - c) / d for t, (c, d) in zip(tok, sc)]
         view.append(([np.clip(np.nan_to_num(t), -5, 5).astype(np.float32) for t in tok], m.astype(np.float32)))
     # targets on steps: next hit of "me", from the step after the hit before it
     N = len(q); lf = lab.frame_num.to_numpy(float)[at]; hit = q.hit.to_numpy(); Y = np.full((2, n), -1); read = {k: np.full((N, 2), -1) for k in LEADS}; left = np.full((2, n), np.nan, np.float32)
@@ -105,8 +113,9 @@ def fit(D, f, a):
         tok, ix, v = get(b)
         if a.aug and net.training:           # hide whole tokens for a moment, blur the numbers a little, as a noisy detector would
             tok = [(t + 0.3 * a.aug * torch.randn_like(t) * (t != 0)) * (torch.rand(t.shape[0], t.shape[1], 1) > a.aug) for t in tok]
-        h = net(tok); on = ix >= 0; h, ix = h[on], ix[on]; v = v[:, None].expand(-1, on.shape[1])[on]; vn, xn = v.numpy(), ix.numpy()
-        t = D["Y"][vn, xn]; m = torch.from_numpy(t >= 0); t = torch.from_numpy(t)[m]; w = torch.from_numpy(np.where(D["left"][vn, xn] <= 0.55, 1.0, 0.3).astype(np.float32))[m]; g = h[m]; W = w.sum()
+        on = ix >= 0; vv = v[:, None].expand(-1, on.shape[1]).numpy(); xx = ix.clamp(min=0).numpy(); tell = torch.from_numpy(np.where(on.numpy(), D["left"][vv, xx], np.nan)); tell[torch.rand(tell.shape) < 0.3] = torch.nan
+        h = net(tok, tell); h, ix = h[on], ix[on]; v = v[:, None].expand(-1, on.shape[1])[on]; vn, xn = v.numpy(), ix.numpy()
+        t = D["Y"][vn, xn]; m = torch.from_numpy(t >= 0); t = torch.from_numpy(t)[m]; w = torch.from_numpy(np.where(D["left"][vn, xn] <= 0.55, 1.0, a.far).astype(np.float32))[m]; g = h[m]; W = w.sum()
         L = {"type": (Fn.cross_entropy(net.out_type(g), y[t], reduction="none") * w).sum() / W}; e = g + net.te(y[t]); o = yd[t] >= 0
         L["dir"] = (Fn.cross_entropy(net.out_dir(e[o]), yd[t][o], reduction="none") * w[o]).sum() / W
         if "flight" in a.heads:
@@ -118,7 +127,7 @@ def fit(D, f, a):
             L["hit"] = 0.2 * Fn.cross_entropy(net.out_hit(h[torch.from_numpy(o)]), torch.from_numpy((np.minimum(np.nan_to_num(u[o]) * 10, 20).astype(int) + 21 * mine[o])))
         return L
 
-    def forecast(rs):
+    def forecast(rs, told=True):
         out = {m: (np.zeros((len(y), 18), np.float32), np.zeros((len(y), 18, 3), np.float32), np.zeros(len(y), bool)) for m in LEADS}; at = {m: {(int(v), int(s)): [] for v, s in D["read"][m]} for m in LEADS}
         for m in LEADS:
             for t, (v, s) in enumerate(D["read"][m]):
@@ -126,8 +135,9 @@ def fit(D, f, a):
         net.eval()
         with torch.no_grad():
             for b in batches(rs, False):
-                tok, ix, v = get(b); h = net(tok)
+                tok, ix, v = get(b)
                 for m in LEADS:
+                    h = net(tok, torch.full(ix.shape, LEADS[m] + 0.03) if told else None)
                     pos = [(i, s - D["st"][r], t) for i, (r, vv) in enumerate(b) for s in range(D["st"][r], D["end"][r]) for t in at[m].get((int(vv), s), ())]
                     if pos:
                         i, s, t = map(np.array, zip(*pos)); g = h[torch.from_numpy(i), torch.from_numpy(s)]; P, Q, S = out[m]; S[t] = True
@@ -152,7 +162,7 @@ def fit(D, f, a):
             bad += 1
             if bad >= a.patience:
                 break
-    net.load_state_dict(state); return forecast(sets[2])
+    net.load_state_dict(state); return forecast(sets[2]), forecast(sets[2], False)
 
 
 T0 = time.time()
@@ -164,15 +174,17 @@ def main():
         ap.add_argument(f"--{k}", required=True)
     ap.add_argument("--heads", nargs="*", default=["flight", "motion"], choices=["flight", "motion", "hit"]); ap.add_argument("--memory", type=int, default=0)
     ap.add_argument("--d", type=int, default=64); ap.add_argument("--blocks", type=int, default=2); ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--aug", type=float, default=0.1)
-    ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--batch", type=int, default=2500, help="steps in a batch"); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--patience", type=int, default=5)
-    ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true")
+    ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--batch", type=int, default=1500, help="steps in a batch"); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--patience", type=int, default=5)
+    ap.add_argument("--far", type=float, default=0.05, help="weight of steps more than half a second before the hit"); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true")
     a = ap.parse_args(); torch.set_num_threads(a.threads); D, lab = load(a); y, fold = D["y"], D["fold"]
     print(f"{len(y)} targets, {(D['end'] > D['st']).sum()} rallies, {(D['Y'] >= 0).sum()} training steps ({time.time() - T0:.0f}s)", flush=True); bases = {m: f"results/oof/eval/g1/rallynet@{a.tag}_{m}/A_s{a.seed}" for m in LEADS}
     P = {m: np.full((len(y), 18), np.nan) for m in LEADS}; Q = {m: np.full((len(y), 18, 3), np.nan, np.float32) for m in LEADS}
     for f in a.folds:
         i = np.flatnonzero(fold == f); o = yo = None
         if not a.merge:
-            o = fit(D, f, a)
+            o, o2 = fit(D, f, a)
+            for m in LEADS:
+                p, q, _ = (v[i] for v in o2[m]); k = D["yd"][i] >= 0; r = np.arange(len(i)); print(f"fold {f} {m}, not told when the hit comes: type {-np.log(p[r, y[i]] + 1e-9).mean():.4f}, direction {-np.log(q[r, y[i]][k, D['yd'][i][k]] + 1e-9).mean():.4f}", flush=True)
         for m, b in bases.items():
             os.makedirs(os.path.dirname(b), exist_ok=True)
             if a.merge:
