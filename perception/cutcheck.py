@@ -49,6 +49,20 @@ def window(task):
     S = S[[c for c in KEEP if c in S.columns]].copy(); S.insert(0, 'cut', -1 if cut is None else cut); S.insert(0, 'tag', tag); S.insert(0, 'match', m)
     return S
 
+def _warm(m):
+    """Fit and store the 3D flights of one match's gold-timed strokes (what fit_fold's type model reads), in a worker."""
+    gold = load_strokes(); F = strokes.frames(m, gold); g = gold[gold.match == m]; r, o = strokes.clk(m)
+    idx = pd.Series(np.arange(len(F)), index=F.src_frame.values)
+    gi = [(idx.get(int(round(x.frame_num * r)) + o), x) for x in g.itertuples()]
+    S = pd.DataFrame([dict(i=i, seg=F.seg.iat[i], src_frame=int(F.src_frame.iat[i]), set=x.set, rally=x.rally,
+                           side='far' if x.player_location_cy < 480 else 'near', type=x.shot) for i, x in gi if i is not None])
+    strokes.stroke_feats(F, S); return m
+
+def warm(ms, over, ankle, procs):
+    t0 = time.time()
+    with mp.get_context('spawn').Pool(procs, initializer=_init, initargs=(over, ankle, None)) as pool:
+        for n, m in enumerate(pool.imap_unordered(_warm, ms)): print('warm', n + 1, 'of', len(ms), m[:30], round(time.time() - t0), 's', flush=True)
+
 def fit_models(ms, targets, split, seed, model_dir):
     gold = load_strokes(); fold = dict(zip(strokes.FOLDS.match, strokes.FOLDS[f'fold_{split.lower()}'])); os.makedirs(model_dir, exist_ok=True)
     for f in sorted({fold[m] for m in targets}):
@@ -108,6 +122,7 @@ if __name__ == '__main__':
     assert set(targets) <= set(ms), sorted(set(targets) - set(ms))
     canary = set(pd.read_csv(f'{ROOT}/splits/canary_matches.csv').iloc[:, 0]) if os.path.exists(f'{ROOT}/splits/canary_matches.csv') else set()
     if a.mode == 'check': assert not set(targets) & canary, 'check runs on tuning matches only'
+    if not a.models: warm(ms, over, ankle, a.procs)   # 3D flight caches of every match in parallel (fit_fold reads them)
     fold, gold = fit_models(ms, targets, a.split, a.seed, mdir)
     offs = [float(x) for x in a.offsets.split(',')]; tasks, meta, wholes = [], {}, {}
     for m in targets:
