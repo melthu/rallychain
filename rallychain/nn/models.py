@@ -184,8 +184,11 @@ class NextShotNet(nn.Module):
     """Architectures A and C (modules toggled by flags)."""
 
     def __init__(self, d=96, layers=3, kind="transformer", n_players=0, memory=False, drop=0.1,
-                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0, n_ctx=9, extra_skip=False, loops=1):
+                 p_mask=0.1, p_unk=0.15, window=None, contact=True, pressure=True, w_land=1.0, ls=0.0, n_ctx=9, extra_skip=False, loops=1, w_dir=0.0):
         super().__init__()
+        # w_dir > 0: call-direction head, 3 logits per shot type (rallychain/calls.py), loss at the true type
+        self.w_dir = w_dir
+        self.dir_head = nn.Linear(d, N_TYPES * 3) if w_dir > 0 else None
         self.w_land, self.ls, self.n_ctx = w_land, ls, n_ctx
         # extra_skip: engineered inputs (ctx beyond the first 9) also go straight to the output state
         self.skip = nn.Sequential(nn.Linear(n_ctx - 9, d), nn.GELU(), nn.Linear(d, d)) if extra_skip and n_ctx > 9 else None
@@ -228,9 +231,19 @@ class NextShotNet(nn.Module):
             h = h + self.skip(b["ctx"][..., 9:])
         return h
 
+    def dir_probs(self, h):
+        return F.softmax(self.dir_head(h).view(*h.shape[:-1], N_TYPES, 3), -1)
+
     def loss(self, b):
         h = self(b)
-        return contract_loss(self.head, h, b, self.w_land, self.ls)
+        loss, ce, ln = contract_loss(self.head, h, b, self.w_land, self.ls)
+        if self.dir_head is not None:
+            m = b["dir"] >= 0
+            if m.any():
+                lg = self.dir_head(h[m]).view(-1, N_TYPES, 3)
+                lg = lg[torch.arange(lg.shape[0]), b["y"][m]]
+                loss = loss + self.w_dir * F.cross_entropy(lg, b["dir"][m])
+        return loss, ce, ln
 
     @torch.no_grad()
     def predict(self, b):

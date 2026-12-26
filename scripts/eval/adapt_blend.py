@@ -34,6 +34,20 @@ def adapt(P, y, meta, rows):
     return np.exp(Lt - logsumexp(Lt, 1, keepdims=True))
 
 
+def pool_n(Ps, w, rows):
+    L = sum(wi * np.log(np.clip(P[rows], 1e-12, 1)) for wi, P in zip(w, Ps))
+    return np.exp(L - logsumexp(L, 1, keepdims=True))
+
+
+def fit_free(Ps, y, rows):
+    """Log-linear pool weights (free, so they also set the temperature) by NLL on `rows`."""
+    from scipy.optimize import minimize
+    r = np.arange(rows.sum())
+    obj = lambda w: -np.log(np.clip(pool_n(Ps, w, rows)[r, y[rows]], 1e-300, 1)).mean()
+    return minimize(obj, np.ones(len(Ps)) / len(Ps), method="Nelder-Mead",
+                    options=dict(xatol=1e-3, fatol=1e-6, maxiter=400)).x
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("m1"); ap.add_argument("m2")
@@ -41,9 +55,10 @@ def main():
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
     ap.add_argument("--order", default="blend_then_adapt", choices=["blend_then_adapt", "adapt_then_blend"])
     ap.add_argument("--solo", action="store_true", help="adapter on m2 alone (no blend), as a reference")
+    ap.add_argument("--more", nargs="*", default=[], help="further models: n-way log-linear pool, free weights fit on the other folds")
     a = ap.parse_args()
     tag = "online" if a.order == "blend_then_adapt" else "online_pre"
-    name = f"{tag}+{a.m2}" if a.solo else f"{tag}+blend_{a.m1}+{a.m2}"
+    name = f"{tag}+{a.m2}" if a.solo else f"{tag}+blend_" + "+".join([a.m1, a.m2] + a.more)
     for split in a.splits:
         meta = load_meta(split)
         o = np.argsort(meta["idx"]); meta = {k: (v[o] if isinstance(v, np.ndarray) and len(v) == len(o) else v)
@@ -57,7 +72,13 @@ def main():
             allr = np.ones(len(y), bool)
             P1 = z1["P"]
             P2 = adapt(z2["P"], y, meta, allr) if a.order == "adapt_then_blend" else z2["P"]
-            for f in np.unique(fold):
+            if a.more:
+                Ps = [P1, P2] + [load(m, split, seed)["P"] for m in a.more]
+                for f in np.unique(fold):
+                    tr, te = fold != f, fold == f
+                    w = fit_free(Ps, y, tr); ws.append([round(float(v), 4) for v in w])
+                    P[te] = pool_n(Ps, w, te)
+            for f in ([] if a.more else np.unique(fold)):
                 tr, te = fold != f, fold == f
                 w = 0.0 if a.solo else fit_weight(P1[tr], P2[tr], y[tr]); ws.append(w)
                 P[te] = pool(P1[te], P2[te], w)
@@ -67,7 +88,7 @@ def main():
             s = score_g1(P, y, fold, le)
             np.savez_compressed(oof_path("g1", name, split, seed), idx=z2["idx"], y=y, fold=fold, P=P,
                                 **({"land_err_m": le} if le is not None else {}))
-            cx = 2.1 if a.solo else 2.1 + 3.4
+            cx = 2.1 if a.solo else 2.1 + 3.4 + 1.6 * len(a.more)
             rec = ledger.append("run", goal="g1", model=name, split=split, seed=seed, overall=s["overall"],
                                 per_fold=s["per_fold"], gates=check_gates("g1", s["overall"]), complexity=cx,
                                 weights=ws, adapter_params=list(PRM), oof=oof_path("g1", name, split, seed),

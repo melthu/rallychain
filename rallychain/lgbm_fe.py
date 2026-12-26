@@ -220,6 +220,13 @@ def nn_extra(d: pd.DataFrame, blocks=("rally", "memory", "tempo")) -> pd.DataFra
         parts.append(memory2_block(d))
     if "tempo" in blocks:
         parts.append(tempo_block(d, g).clip(0, 4) / 2.0)
+    if "fromlane" in blocks:  # lane the target is hit from + contact point (calls direction is relative to it)
+        from .calls import from_lane
+        from .nn.seq import add_frames
+        f = add_frames(d)
+        fl = from_lane(f)
+        parts.append(pd.DataFrame({"fl_left": (fl == 0) * 1.0, "fl_centre": (fl == 1) * 1.0, "fl_right": (fl == 2) * 1.0,
+                                   "hit_u_t": f.hit_u, "hit_v_t": f.hit_v}, index=d.index))
     return pd.concat(parts, axis=1).astype(float)
 
 
