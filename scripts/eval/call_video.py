@@ -53,18 +53,19 @@ def main():
     for k in ("file", "move-dir", "tag"):
         ap.add_argument(f"--{k}", required=True)
     ap.add_argument("--models", nargs="+", required=True); ap.add_argument("--early", type=float); ap.add_argument("--cut-file")
-    ap.add_argument("--without"); ap.add_argument("--threads", type=int, default=4); ap.add_argument("--out")
+    ap.add_argument("--no-move", action="store_true", help="leave out the players' movement and poses"); ap.add_argument("--without"); ap.add_argument("--threads", type=int, default=4); ap.add_argument("--out")
     a = ap.parse_args(); x = pd.read_csv(a.file); lab = label_table("A", x.match.unique()); assert_no_test(lab.match); assert_no_canary(lab.match)
     fr = add_frames(lab); L = C.labels(fr); t = lab[lab.is_target]; at = lab.is_target.to_numpy()
     y, fold, matches = t.y.to_numpy(), t.fold.to_numpy(), t.match.to_numpy(); yc, yd = L["call"][at], L["dir"][at]
-    name = f"{a.tag}_early{a.early}" if a.early else f"{a.tag}_hit"; p = f"results/oof/eval/g1dir/lgbm_dir_video@{name}/A_s0.npz"
+    name = f"{a.tag}_early{a.early}" if a.early else f"{a.tag}_hit"; name += "_nomove" * a.no_move; assert not (a.early and a.no_move); p = f"results/oof/eval/g1dir/lgbm_dir_video@{name}/A_s0.npz"
     if os.path.exists(p):
         z = np.load(p); assert (z["idx"] == t.index).all(); D = z["P_dir"]
     else:
         X, _ = xhat_features(lab, x, build3d)
         if a.early:
             X = X.drop(columns=[c for c in X if AFTER_CUTOFF.match(c)])
-        X = pd.concat([X, pose_columns(lab, x, X.index, a.move_dir, a.early or 0.1, early=bool(a.early), air=a.cut_file)], axis=1)
+        if not a.no_move:
+            X = pd.concat([X, pose_columns(lab, x, X.index, a.move_dir, a.early or 0.1, early=bool(a.early), air=a.cut_file)], axis=1)
         X = fix_cats(X, sorted(set(lab.hitter) | set(lab.opponent)))
         D = direction_given_type(X, y, yd, yc >= 0, fold, matches, a.threads)
         os.makedirs(os.path.dirname(p), exist_ok=True); np.savez_compressed(p, idx=t.index.to_numpy(), P_dir=D)
