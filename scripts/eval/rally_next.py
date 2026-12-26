@@ -116,6 +116,10 @@ def fit(D, f, a):
                 tok[k][i, :e - s] = torch.from_numpy(t[s:e])
         return tok, ix, torch.tensor(b[:, 1])
 
+    def read_out(tok, lead=None):            # half precision pays off on CPU from width 128 up; heads and losses stay in full
+        with torch.autocast("cpu", torch.bfloat16, enabled=a.bf16):
+            return net(tok, lead).float()
+
     def blur(tok, k):                        # hide whole tokens for a moment, blur the numbers a little, as a noisy detector would
         return [(t + 0.3 * k * torch.randn_like(t) * (t != 0)) * (torch.rand(t.shape[0], t.shape[1], 1) > k) for t in tok] if k and net.training else tok
 
@@ -134,7 +138,7 @@ def fit(D, f, a):
 
         def step(b):
             tok, ix, v = get(b, D["stop"]); now = torch.cat([tok[k][..., c] for k, c in TRACK], -1); on = ix >= 0; T = now.shape[1]
-            h = net(hide(blur(tok, a.pre_aug), a.pre_aug)); out = ahead(h).chunk(len(FAR_AHEAD), -1); L = {}
+            h = read_out(hide(blur(tok, a.pre_aug), a.pre_aug)); out = ahead(h).chunk(len(FAR_AHEAD), -1); L = {}
             for o, k in zip(out, FAR_AHEAD):     # zero = not seen
                 if T > k:
                     y1, y0 = now[:, k:], now[:, :-k]; m = (y1 != 0) & (y0 != 0); L[f"+{k / 10}"] = Fn.smooth_l1_loss(o[:, :-k][m], (y1 - y0)[m], beta=0.3)
@@ -157,7 +161,7 @@ def fit(D, f, a):
     def loss(b):
         tok, ix, v = get(b); tok = blur(tok, a.aug)
         on = ix >= 0; vv = v[:, None].expand(-1, on.shape[1]).numpy(); xx = ix.clamp(min=0).numpy(); tell = torch.from_numpy(np.where(on.numpy(), D["left"][vv, xx], np.nan)); tell[torch.rand(tell.shape) < 0.3] = torch.nan
-        h = net(tok, tell); h, ix = h[on], ix[on]; v = v[:, None].expand(-1, on.shape[1])[on]; vn, xn = v.numpy(), ix.numpy()
+        h = read_out(tok, tell); h, ix = h[on], ix[on]; v = v[:, None].expand(-1, on.shape[1])[on]; vn, xn = v.numpy(), ix.numpy()
         t = D["Y"][vn, xn]; m = torch.from_numpy(t >= 0); t = torch.from_numpy(t)[m]; w = torch.from_numpy(np.where(D["left"][vn, xn] <= 0.55, 1.0, a.far).astype(np.float32))[m]; g = h[m]; W = w.sum()
         L = {"type": (Fn.cross_entropy(net.out_type(g), y[t], reduction="none") * w).sum() / W}; e = g + net.te(y[t]); o = yd[t] >= 0
         L["dir"] = (Fn.cross_entropy(net.out_dir(e[o]), yd[t][o], reduction="none") * w[o]).sum() / W
@@ -180,7 +184,7 @@ def fit(D, f, a):
             for b in batches(rs, False):
                 tok, ix, v = get(b)
                 for m in LEADS:
-                    h = net(tok, torch.full(ix.shape, LEADS[m] + 0.03) if told else None)
+                    h = read_out(tok, torch.full(ix.shape, LEADS[m] + 0.03) if told else None)
                     pos = [(i, s - D["st"][r], t) for i, (r, vv) in enumerate(b) for s in range(D["st"][r], D["end"][r]) for t in at[m].get((int(vv), s), ())]
                     if pos:
                         i, s, t = map(np.array, zip(*pos)); g = h[torch.from_numpy(i), torch.from_numpy(s)]; P, Q, S = out[m]; S[t] = True
@@ -189,10 +193,16 @@ def fit(D, f, a):
 
     def score(o, ids):
         P, Q, S = o; ids = ids[S[ids]]; k = ids[D["yd"][ids] >= 0]; return -np.log(P[ids, D["y"][ids]] + 1e-9).mean(), -np.log(Q[k, D["y"][k], D["yd"][k]] + 1e-9).mean()
-    if a.pre:
-        pretrain()
+    first = f"/tmp/rallynet/{a.pre_tag or a.tag}_s{a.seed}_f{f}_first.pt"; os.makedirs("/tmp/rallynet", exist_ok=True)
+    if a.pre_tag:
+        net.load_state_dict(torch.load(first))
+    elif a.pre:
+        pretrain(); torch.save(net.state_dict(), first)
+    for u in net.modules():                  # the call has far fewer targets than movement, so it may need more dropout
+        if isinstance(u, torch.nn.Dropout) or hasattr(u, "qkv"):
+            u.p = a.call_drop or a.drop
     old = [w for k, w in net.named_parameters() if k.startswith(("inp", "kind", "blocks", "norm"))]; new = [w for k, w in net.named_parameters() if not k.startswith(("inp", "kind", "blocks", "norm"))]
-    n = len(batches(sets[0], True)); opt = torch.optim.AdamW([dict(params=old, lr=a.lr * (a.keep if a.pre else 1)), dict(params=new)], lr=a.lr, weight_decay=0.05); sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / 300) * max(0.03, 0.5 * (1 + np.cos(np.pi * min(1, s / (n * a.epochs))))))
+    n = len(batches(sets[0], True)); opt = torch.optim.AdamW([dict(params=old, lr=a.lr * (a.keep if a.pre or a.pre_tag else 1)), dict(params=new)], lr=a.lr, weight_decay=0.05); sch = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / 300) * max(0.03, 0.5 * (1 + np.cos(np.pi * min(1, s / (n * a.epochs))))))
     ei = np.flatnonzero(np.isin(D["match"], list(es))); best, bad = 1e9, 0
     for ep in range(a.epochs):
         net.train(); run = {}
@@ -208,7 +218,7 @@ def fit(D, f, a):
             bad += 1
             if bad >= a.patience:
                 break
-    net.load_state_dict(state); os.makedirs("/tmp/rallynet", exist_ok=True); torch.save(state, f"/tmp/rallynet/{a.tag}_s{a.seed}_f{f}.pt"); return forecast(sets[2]), forecast(sets[2], False)
+    net.load_state_dict(state); torch.save(state, f"/tmp/rallynet/{a.tag}_s{a.seed}_f{f}.pt"); return forecast(sets[2]), forecast(sets[2], False)
 
 
 T0 = time.time()
@@ -221,8 +231,8 @@ def main():
     ap.add_argument("--heads", nargs="*", default=["flight", "motion"], choices=["flight", "motion", "hit"]); ap.add_argument("--memory", type=int, default=0)
     ap.add_argument("--d", type=int, default=64); ap.add_argument("--blocks", type=int, default=2); ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--aug", type=float, default=0.1)
     ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--batch", type=int, default=1500, help="steps in a batch"); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--patience", type=int, default=5)
-    ap.add_argument("--pre", type=int, default=0, help="epochs of a first stage that only learns how players and shuttle move"); ap.add_argument("--pre-aug", type=float, default=0.1); ap.add_argument("--keep", type=float, default=0.5, help="learning rate of the pretrained part, as a share of the rest")
-    ap.add_argument("--far", type=float, default=0.05, help="weight of steps more than half a second before the hit"); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true")
+    ap.add_argument("--pre", type=int, default=0, help="epochs of a first stage that only learns how players and shuttle move"); ap.add_argument("--pre-tag", default="", help="start from the first stage this run saved"); ap.add_argument("--call-drop", type=float, default=0, help="dropout while the call is trained (0 = --drop)"); ap.add_argument("--pre-aug", type=float, default=0.1); ap.add_argument("--keep", type=float, default=0.5, help="learning rate of the pretrained part, as a share of the rest")
+    ap.add_argument("--far", type=float, default=0.05, help="weight of steps more than half a second before the hit"); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true"); ap.add_argument("--bf16", action="store_true")
     a = ap.parse_args(); torch.set_num_threads(a.threads); D, lab = load(a); y, fold = D["y"], D["fold"]
     print(f"{len(y)} targets, {(D['end'] > D['st']).sum()} rallies, {(D['Y'] >= 0).sum()} training steps ({time.time() - T0:.0f}s)", flush=True); bases = {m: f"results/oof/eval/g1/rallynet@{a.tag}_{m}/A_s{a.seed}" for m in LEADS}; bases.update({f"{m}_untold": f"results/oof/eval/g1/rallynet@{a.tag}_{m}_untold/A_s{a.seed}" for m in LEADS})
     P = {m: np.full((len(y), 18), np.nan) for m in bases}; Q = {m: np.full((len(y), 18, 3), np.nan, np.float32) for m in bases}
