@@ -7,7 +7,8 @@ Targets, folds and inner early-stop matches as scripts/eval/flight_next.py. Trai
 hit and the player's own hit, scored at the last step at least 0.1 s ("hit") and 0.3 s ("early") before it; steps are
 0.1 s apart. Nothing read at the contact itself, no shot types, player names or earlier rallies. --memory: steps the time
 attention reaches back (0 = whole rally). The read-out is told the seconds left until the hit, as every other model
-here is by its cutoff; it is hidden in 30% of training steps, and the score without it is printed too. Saves P (18 types) and dir_head per fold and moment; --merge scores them.
+here is by its cutoff; it is hidden in 30% of training steps, and
+forecasts made without it are saved as <moment>_untold: the live case, where nobody knows when the hit will come. Saves P (18 types) and dir_head per fold and moment; --merge scores them.
 """
 import argparse
 import os
@@ -162,7 +163,7 @@ def fit(D, f, a):
             bad += 1
             if bad >= a.patience:
                 break
-    net.load_state_dict(state); return forecast(sets[2]), forecast(sets[2], False)
+    net.load_state_dict(state); os.makedirs("/tmp/rallynet", exist_ok=True); torch.save(state, f"/tmp/rallynet/{a.tag}_s{a.seed}_f{f}.pt"); return forecast(sets[2]), forecast(sets[2], False)
 
 
 T0 = time.time()
@@ -177,14 +178,12 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--batch", type=int, default=1500, help="steps in a batch"); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--patience", type=int, default=5)
     ap.add_argument("--far", type=float, default=0.05, help="weight of steps more than half a second before the hit"); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true")
     a = ap.parse_args(); torch.set_num_threads(a.threads); D, lab = load(a); y, fold = D["y"], D["fold"]
-    print(f"{len(y)} targets, {(D['end'] > D['st']).sum()} rallies, {(D['Y'] >= 0).sum()} training steps ({time.time() - T0:.0f}s)", flush=True); bases = {m: f"results/oof/eval/g1/rallynet@{a.tag}_{m}/A_s{a.seed}" for m in LEADS}
-    P = {m: np.full((len(y), 18), np.nan) for m in LEADS}; Q = {m: np.full((len(y), 18, 3), np.nan, np.float32) for m in LEADS}
+    print(f"{len(y)} targets, {(D['end'] > D['st']).sum()} rallies, {(D['Y'] >= 0).sum()} training steps ({time.time() - T0:.0f}s)", flush=True); bases = {m: f"results/oof/eval/g1/rallynet@{a.tag}_{m}/A_s{a.seed}" for m in LEADS}; bases.update({f"{m}_untold": f"results/oof/eval/g1/rallynet@{a.tag}_{m}_untold/A_s{a.seed}" for m in LEADS})
+    P = {m: np.full((len(y), 18), np.nan) for m in bases}; Q = {m: np.full((len(y), 18, 3), np.nan, np.float32) for m in bases}
     for f in a.folds:
         i = np.flatnonzero(fold == f); o = yo = None
         if not a.merge:
-            o, o2 = fit(D, f, a)
-            for m in LEADS:
-                p, q, _ = (v[i] for v in o2[m]); k = D["yd"][i] >= 0; r = np.arange(len(i)); print(f"fold {f} {m}, not told when the hit comes: type {-np.log(p[r, y[i]] + 1e-9).mean():.4f}, direction {-np.log(q[r, y[i]][k, D['yd'][i][k]] + 1e-9).mean():.4f}", flush=True)
+            o, o2 = fit(D, f, a); o.update({f"{m}_untold": v for m, v in o2.items()})
         for m, b in bases.items():
             os.makedirs(os.path.dirname(b), exist_ok=True)
             if a.merge:
