@@ -11,7 +11,7 @@ Melvin Thu
   <img src="docs/figures/architecture-light.svg" alt="Two panels. Perception: broadcast video goes in, court, players and shuttle are read, hits are found, flights are fitted with physics, and a 3D rally comes out. Next shot: the 3D rally up to time t goes in, three models are combined, and a chance for every next call comes out." width="100%">
 </picture>
 
-<sub>One real rally: Kento Momota v Viktor Axelsen, Malaysia Masters 2020 final, set 1, rally 13. The forecast is for stroke 8, made by models that never saw this match. The rackets are sketched in, larger than real.</sub>
+*One real rally: Kento Momota v Viktor Axelsen, Malaysia Masters 2020 final, set 1, rally 13. The forecast is for stroke 8, made by models that never saw this match. The rackets are sketched in, larger than real.*
 
 </div>
 
@@ -74,7 +74,7 @@ The singles court is cut lengthwise into three equal lanes. From a side lane a s
 
 These parts are marked "planned" in the drawing and do not run yet:
 
-- **Rackets.** A detector for the racket in each player's hand. It shows where the shuttle can be hit, which is the largest source of depth error today.
+- **Rackets.** A detector for the racket in each player's hand. The depth of the hit point is the largest 3D error today, and the racket shows where that point can be.
 - **3D pose.** Today each player is a flat, upright cutout placed at their feet. SAM 3D Body will replace it.
 - **Video cut at *t*.** Today the whole video is processed first and everything after *t* is then left out. The next step is to stop the video itself at *t*, as in live use.
 
@@ -85,7 +85,7 @@ These parts are marked "planned" in the drawing and do not run yet:
   <img src="docs/figures/checks-light.svg" alt="Four checks against ShuttleSet labels: hits F1 0.94 with the right player 99% of the time; landing 0.51 m median miss and 78% within 1 m; next call log loss 1.85 against 2.19 for the baseline; and 1.97 when the forecast is made 0.3 s before the hit." width="100%">
 </picture>
 
-<sub>Left two panels: the rally above, stroke by stroke, with results over all matches underneath. The rally was drawn with a slightly older build than the one scored.</sub>
+*Left two panels: the rally above, stroke by stroke, with results over all matches underneath. The rally was drawn with a slightly older build than the one scored.*
 
 Every score is against ShuttleSet's labels, on matches the models did not train on. Matches are split once:
 
@@ -287,25 +287,25 @@ pull request #30
 ## Reproduce
 
 ```bash
-pip install -r requirements.txt     # neural models also need torch; the label model's final blend needs catboost
+pip install -r requirements.txt
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/wywyWang/CoachAI-Projects ~/data/coachai-projects
 
-python scripts/eval/selftest.py                                         # checks the scores and the test lock
-python scripts/eval/run.py g1 lgbm_fe5_tuned --splits A B --seeds 0 1 2 # next shot from labels, one model
+python scripts/eval/selftest.py                                         # self-test
+python scripts/eval/run.py g1 lgbm_fe5_tuned --splits A B --seeds 0 1 2 # next shot
 python scripts/eval/run.py g2 value_ens_lr001 --splits A B --seeds 0 1 2 # win chance
-python scripts/eval/best_shot_overlap.py                                # best shot, real rallies
+python scripts/eval/best_shot_overlap.py                                # best shot, real
 python scripts/sim/eval_sim.py --config match_caltr --split A --seed 0  # rally simulator
-python scripts/sim/best_shot_sim.py --config match_caltr                # best shot, simulated rallies
+python scripts/sim/best_shot_sim.py --config match_caltr                # best shot, simulated
 python scripts/eval/status.py                                           # current results
 ```
 
-Set `RALLYCHAIN_DATA` if the data are stored elsewhere. These commands cover the models that read labels. The video results also need the match videos, which are not included.
+Neural models also need `torch`, and the best label model needs `catboost`. Set `RALLYCHAIN_DATA` if the data are stored elsewhere. These commands cover the models that read labels. The video results also need the match videos, which are not included.
 
 A new model replaces the old one only if it is better by more than two standard errors, on at least four of five folds, and again on a second division of the matches (`scripts/eval/compare.py`). The next-call models from video have so far been compared on the first division only.
 
 ## Data
 
-No videos, video frames or labels are redistributed here. The labels come from ShuttleSet (44 matches, 2018 to 2021) and ShuttleSet22 (50 more after removing duplicates): 7,888 rallies, 81,939 strokes and 43 players. Use them under their own terms.
+The match videos and the ShuttleSet datasets are not included here. The labels come from ShuttleSet (44 matches, 2018 to 2021) and ShuttleSet22 (50 more after removing duplicates): 7,888 rallies, 81,939 strokes and 43 players. Use them under their own terms.
 
 ## Built on
 
