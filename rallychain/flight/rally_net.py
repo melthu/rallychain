@@ -6,7 +6,7 @@ twice, once from either side. Time attention is causal and reaches `memory` step
 with what had been seen by then. Heads (each optional): call = shot type, direction given the type; flight = launch
 elevation, speed and direction in bins given the type; motion = where feet and shuttle are next and where the whole
 flight later puts the shuttle now (training only); hit = chance that the next hit comes in each 0.1 s from now, by whom, or that
-the rally is over.
+the rally is over; outcome = how the shot in the air ends (stays in play, wins the rally, out, net).
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ class RallyNet(nn.Module):
         self.now = nn.Sequential(nn.Linear(sum(sizes) + 4, 3 * d), nn.GELU(), nn.Dropout(drop), nn.Linear(3 * d, D))   # straight path from the moment's own tokens
         self.out_type = nn.Linear(D, n_types); self.te = nn.Embedding(n_types, D)
         head = lambda n: nn.Sequential(nn.Linear(D, d), nn.GELU(), nn.Dropout(drop), nn.Linear(d, n))  # noqa: E731
-        self.out_dir, self.out_flight, self.out_motion, self.out_hit = head(3), head(3 * bins), head(n_motion), head(2 * HIT_BINS + 1)
+        self.out_dir, self.out_flight, self.out_motion, self.out_hit = head(3), head(3 * bins), head(n_motion), head(2 * HIT_BINS + 1); self.out_end = head(4)
 
     def forward(self, tok, lead=None):
         """tok: list of (B, T, size), padded at the end. lead (B, T): seconds until the hit asked about, NaN = not told.

@@ -10,6 +10,7 @@ attention reaches back (0 = whole rally). The read-out is told the seconds left 
 here is by its cutoff; it is hidden in 30% of training steps, and
 forecasts made without it are saved as <moment>_untold: the live case, where nobody knows when the hit will come. --pre: a first stage on
 the same matches that only learns where players and shuttle will be up to 1 s later, before the call is trained. Saves P (18 types) and dir_head per fold and moment; --merge scores them.
+--heads outcome: also how the shot in the air ends, by ShuttleSet.
 --heads hit: also when the next hit comes and by whom. <moment>_timed then averages the call over the predicted time in
 place of the true one, and /tmp/rallynet/<tag>_s<seed>_f<fold>_steps.npz holds every step's forecasts, true, predicted and hidden time.
 """
@@ -33,9 +34,11 @@ from rallychain.eval.scorers import check_gates, score_g1  # noqa: E402
 from rallychain.flight.rally_net import HIT_BINS, RallyNet  # noqa: E402
 from rallychain.flight.seq import FLIGHT, build, flight_vec, simulate  # noqa: E402
 from rallychain.nn.seq import add_frames  # noqa: E402
+from rallychain.sim.end_model import outcome_labels  # noqa: E402
 from rallychain.splits import N_FOLDS, assert_no_canary, assert_no_test  # noqa: E402
 from rallychain.xhat_gap import label_table  # noqa: E402
 
+CLIP = 1.9                                       # rally clips stop 2 s after the last hit, so later steps would tell that more hits come
 LEADS, NB, AHEAD = {"hit": 0.1, "early": 0.3}, 24, 3
 FAR_AHEAD = (1, 3, 6, 10)                        # steps ahead the first stage (--pre) has to say where everything will be
 TRACK = [(0, [0, 1, *range(4, 30)]), (1, [0, 1, *range(4, 30)]), (2, [8, 9, 10, 11])]   # its targets in the tokens: feet and joints of both players, sight line to the shuttle
@@ -91,8 +94,14 @@ def load(a):
     follow = np.full(n, np.nan); follow_far = np.zeros(n, bool); jn = h + 1; ok = np.flatnonzero((h >= 0) & (jn < len(X))); ok = ok[rid[jn[ok]] == rid[h[ok]]]
     follow[ok] = np.maximum((fr[jn[ok]] - L["frame"][ok]) / fps[jn[ok]], 0); follow_far[ok] = far[jn[ok]]
     lasth = np.r_[rid[1:] != rid[:-1], True]; over = (h >= 0) & lasth[np.maximum(h, 0)]                 # no hit after this one
+    # how the shot in the air ends, from ShuttleSet: the last labelled stroke at or before each step
+    ends = np.full(n, -1); W = lab.assign(o=outcome_labels(lab)).sort_values("frame_num", kind="stable").groupby(["match", "set", "rally"])
+    for key_, d in W:
+        R = where.get(key_)
+        if R is not None:
+            s = np.arange(st[R], en[R]); i = np.searchsorted(d.frame_num.to_numpy(float), L["frame"][s], "right") - 1; ends[s] = np.where((i >= 0) & (L["since"][s] <= CLIP), d.o.to_numpy()[np.maximum(i, 0)], -1)
     last = np.array([max([-1] + [read["hit"][t, 1] for t in ts]) for ts in pd.Series(np.arange(N)).groupby(np.searchsorted(st, read["hit"][:, 1], "right") - 1).apply(list).reindex(range(len(st))).apply(lambda v: v if isinstance(v, list) else [])])
-    return dict(D, view=view, st=st, stop=en, next=follow, next_far=follow_far, over=over, end=last + 1, Y=Y, left=left, read=read, yd=yd, V=V, rally_match=L["matches"][L["match"][st]]), lab
+    return dict(D, view=view, st=st, stop=en, next=follow, next_far=follow_far, over=over, late=L["since"] > CLIP, ends=ends, end=last + 1, Y=Y, left=left, read=read, yd=yd, V=V, rally_match=L["matches"][L["match"][st]]), lab
 
 
 def fit(D, f, a):
@@ -136,7 +145,7 @@ def fit(D, f, a):
     def next_hit(vn, xn):                    # class of the next hit at each step: 0.1 s bin and side, or the rally is over; -1 = not known
         a_, b_ = D["left"][vn, xn], D["left"][1 - vn, xn]; mine = np.where(np.isfinite(a_) | np.isfinite(b_), np.isfinite(a_), D["next_far"][xn] == (vn == 1))
         u = np.where(np.isfinite(a_), a_, np.where(np.isfinite(b_), b_, D["next"][xn])); k = np.minimum(np.nan_to_num(u) * 10 + 1e-3, HIT_BINS - 1).astype(int) + HIT_BINS * mine
-        return np.where(np.isfinite(u), k, np.where(D["over"][xn], 2 * HIT_BINS, -1))
+        return np.where(D["late"][xn], -1, np.where(np.isfinite(u), k, np.where(D["over"][xn], 2 * HIT_BINS, -1)))
 
     def pretrain():
         """First stage, no call labels: from the rally so far, where both players' joints and the shuttle will be 0.1 to 1 s
@@ -166,6 +175,9 @@ def fit(D, f, a):
                 said.append(" ".join(f"{k} {u:.3f}" for k, u in run.items()))
             print(f"   first stage {ep} inner {said[1]} | train {said[0]} ({time.time() - T0:.0f}s)", flush=True)
 
+    def how_it_ends(h, xn, w):
+        k = torch.from_numpy(D["ends"][xn]); o = k >= 0; return w / max(int(o.sum()), 1) * Fn.cross_entropy(net.out_end(h[o]), k[o], reduction="sum")
+
     span = D["stop"] if "hit" in a.heads else D["end"]     # the hit head also learns from the steps after the last call
 
     def loss(b):
@@ -179,6 +191,8 @@ def fit(D, f, a):
             o = B[t][:, 0] >= 0; L["flight"] = 0.3 * (Fn.cross_entropy(net.out_flight(e[o]).reshape(-1, NB), B[t][o].reshape(-1), reduction="none").reshape(-1, 3).sum(1) * w[o]).sum() / W
         if "motion" in a.heads:
             M = torch.from_numpy(np.where(vn[:, None] == 0, D["view"][0][1][xn], D["view"][1][1][xn])); o = torch.isfinite(M); L["motion"] = Fn.smooth_l1_loss(net.out_motion(h)[o], M[o], beta=0.3)
+        if "outcome" in a.heads:
+            L["end"] = how_it_ends(h, xn, a.end_w)
         if "hit" in a.heads:
             k = torch.from_numpy(next_hit(vn, xn)); o = k >= 0; L["hit"] = a.hit_w / max(int(o.sum()), 1) * Fn.cross_entropy(net.out_hit(h[o]), k[o], reduction="sum")
         return L
@@ -218,7 +232,7 @@ def fit(D, f, a):
                 tok, ix, v = get(b, D["stop"]); on = ix >= 0; raw = torch.cat(tok, -1)[on]
                 with torch.autocast("cpu", torch.bfloat16, enabled=a.bf16):
                     z = net.look(tok)
-                z = z.float()[on]; xn = ix[on].numpy(); vn = v[:, None].expand(-1, ix.shape[1])[on].numpy(); t = D["Y"][vn, xn]; o = t >= 0; L = D["left"][vn, xn]; P, Q, k = timed(z, raw); d = dict(step=xn, view=vn, target=t, left=L, hit=next_hit(vn, xn), P_hit=k.numpy())
+                z = z.float()[on]; xn = ix[on].numpy(); vn = v[:, None].expand(-1, ix.shape[1])[on].numpy(); t = D["Y"][vn, xn]; o = t >= 0; L = D["left"][vn, xn]; P, Q, k = timed(z, raw); d = dict(step=xn, view=vn, target=t, left=L, hit=next_hit(vn, xn), P_hit=k.numpy(), end=D["ends"][xn], P_end=net.out_end(net.read(z, raw, torch.full(z.shape[:1], torch.nan))).softmax(-1).numpy())
                 for n_, (p, q) in dict(timed=(P[o], Q[o]), told=calls(net.read(z[o], raw[o], torch.from_numpy(L[o]))), untold=calls(net.read(z[o], raw[o], torch.full((int(o.sum()),), torch.nan)))).items():
                     d[f"P_{n_}"], d[f"Q_{n_}"] = p.numpy().astype(np.float16), q.numpy().astype(np.float16)
                 out.append(d)
@@ -228,7 +242,7 @@ def fit(D, f, a):
         P, Q, S = o; ids = ids[S[ids]]; k = ids[D["yd"][ids] >= 0]; return -np.log(P[ids, D["y"][ids]] + 1e-9).mean(), -np.log(Q[k, D["y"][k], D["yd"][k]] + 1e-9).mean()
     first = f"/tmp/rallynet/{a.pre_tag or a.tag}_s{a.seed}_f{f}_first.pt"; os.makedirs("/tmp/rallynet", exist_ok=True)
     if a.pre_tag:
-        net.load_state_dict(torch.load(first))
+        net.load_state_dict(torch.load(first), strict=False)      # a head added since then starts fresh
     elif a.pre:
         pretrain(); torch.save(net.state_dict(), first)
     for u in net.modules():                  # the call has far fewer targets than movement, so it may need more dropout
@@ -270,10 +284,10 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("file", "live", "tag"):
         ap.add_argument(f"--{k}", required=True)
-    ap.add_argument("--heads", nargs="*", default=["flight", "motion"], choices=["flight", "motion", "hit"]); ap.add_argument("--memory", type=int, default=0)
+    ap.add_argument("--heads", nargs="*", default=["flight", "motion"], choices=["flight", "motion", "hit", "outcome"]); ap.add_argument("--memory", type=int, default=0)
     ap.add_argument("--d", type=int, default=64); ap.add_argument("--blocks", type=int, default=2); ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--aug", type=float, default=0.1)
     ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--batch", type=int, default=1500, help="steps in a batch"); ap.add_argument("--epochs", type=int, default=20); ap.add_argument("--patience", type=int, default=5)
-    ap.add_argument("--pre", type=int, default=0, help="epochs of a first stage that only learns how players and shuttle move"); ap.add_argument("--pre-tag", default="", help="start from the first stage this run saved"); ap.add_argument("--call-drop", type=float, default=0, help="dropout while the call is trained (0 = --drop)"); ap.add_argument("--pre-aug", type=float, default=0.1); ap.add_argument("--hit-w", type=float, default=0.2); ap.add_argument("--keep", type=float, default=0.5, help="learning rate of the pretrained part, as a share of the rest")
+    ap.add_argument("--pre", type=int, default=0, help="epochs of a first stage that only learns how players and shuttle move"); ap.add_argument("--pre-tag", default="", help="start from the first stage this run saved"); ap.add_argument("--call-drop", type=float, default=0, help="dropout while the call is trained (0 = --drop)"); ap.add_argument("--pre-aug", type=float, default=0.1); ap.add_argument("--end-w", type=float, default=0.2); ap.add_argument("--hit-w", type=float, default=0.2); ap.add_argument("--keep", type=float, default=0.5, help="learning rate of the pretrained part, as a share of the rest")
     ap.add_argument("--far", type=float, default=0.05, help="weight of steps more than half a second before the hit"); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--folds", nargs="+", type=int, default=list(range(N_FOLDS))); ap.add_argument("--merge", action="store_true"); ap.add_argument("--bf16", action="store_true")
     a = ap.parse_args(); torch.set_num_threads(a.threads); D, lab = load(a); y, fold = D["y"], D["fold"]
     print(f"{len(y)} targets, {(D['end'] > D['st']).sum()} rallies, {(D['Y'] >= 0).sum()} training steps ({time.time() - T0:.0f}s)", flush=True); bases = {m: f"results/oof/eval/g1/rallynet@{a.tag}_{m}/A_s{a.seed}" for m in LEADS}; bases.update({f"{m}_{n}": f"results/oof/eval/g1/rallynet@{a.tag}_{m}_{n}/A_s{a.seed}" for n in ("untold", "timed")[:1 + ("hit" in a.heads)] for m in LEADS})
