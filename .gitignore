@@ -50,3 +50,6 @@ results/sim/*.pkl
 logs/
 results/sim/cache/
 catboost_info/
+# broadcast frames, written by video/make_figures.py: keep them out of the public repo
+/video/figures/1_court_homography.jpg
+/video/figures/7_annotated_frames.jpg
