@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, no_rally_len=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -147,7 +147,7 @@ def pl_cols(tc):
 TYPE_COLS = None
 def type_cols(S):
     return [c for c in S.columns if (CFG.get('f3d') or 'f3_' not in c) and c not in ('i', 'seg', 'src_frame', 'set', 'rally', 'side', 'match', 'type', 'hitter', 'gold_j', 'p',
-                                               'landing_cx', 'landing_cy', 'frame')]
+                                               'landing_cx', 'landing_cy', 'frame') and not (CFG.get('no_rally_len') and c in ('n_in_rally', 'is_last'))]
 
 def match_gold(S, g, ratio, tol=3):
     from rallychain.eval.scorers import match_strokes

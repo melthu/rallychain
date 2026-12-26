@@ -8,6 +8,7 @@ import camera, physics, framefeat
 ANKLE_PX = None   # (near, far) share of box height to move the ankle pixel down (see rally3d.ANKLE_PX)
 G, VT = physics.G, physics.VT
 NMAX = 90
+CAUSAL_START = os.environ.get('RC_F3CAUSAL', '0') == '1'   # hit-frame shuttle pixel: when not seen at the hit, take the last raw sighting up to 8 frames before (never later frames)
 # contact fix (on unless RC_F3FIX=0), same as the adopted 3D rally: contact plane through the hitter's front ankle, contact at least
 # 0.2 m up and 0.3 m on the hitter's side of the net, and a soft penalty when a flight the opponent hit back crosses below the net
 FIX = os.environ.get('RC_F3FIX', '1') == '1'; ZMIN, SIDE, NET_W = (0.2, 0.3, 100.0) if FIX else (0.05, 0.0, 0.0)
@@ -15,7 +16,7 @@ FIX = os.environ.get('RC_F3FIX', '1') == '1'; ZMIN, SIDE, NET_W = (0.2, 0.3, 100
 # the net or rests on the floor) on the track up to the first 10-frame gap, at most 2.5 s, and its landing is where that model comes to rest
 LAST = FIX and os.environ.get('RC_F3LAST', '1') == '1'
 EXTRA = ['f3_x0', 'f3_y0', 'f3_med_px_toland', 'f3_ends_net']   # stored in the cache for the export, not model features
-def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + '.pkl'
+def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + ('_causal' if CAUSAL_START else '') + '.pkl'
 COLS = ['f3_z0', 'f3_speed', 'f3_elev', 'f3_vdepth', 'f3_vlat', 'f3_apex', 'f3_endz', 'f3_end_dnet', 'f3_end_x', 'f3_land_dnet',
         'f3_land_x', 'f3_land_t', 'f3_dur', 'f3_rms', 'f3_nvis', 'f3_hit_dnet']
 
@@ -152,7 +153,11 @@ def feats(m, F, S):
             if len(big): cut = vi_[big[0]] + 1; uv, v = uv[:cut], v[:cut]
         if v.sum() < 3: cache[key] = None; continue
         fh = _front_m(C, i0, side, _feet_m(C, sidx, i0, side))
-        ph = physics.plane_point(cam, (sx[i0], sy[i0]), fh) if np.isfinite(sx[i0]) else np.r_[fh, 1.5]; ph[2] = np.clip(ph[2], .05, 3.5)
+        u0 = (sx[i0], sy[i0])
+        if CAUSAL_START:
+            b = [j for j in range(i0, max(sidx[0], i0 - 8) - 1, -1) if C['rv'][j]]
+            u0 = (C['rx'][b[0]], C['ry'][b[0]]) if b else (np.nan, np.nan)
+        ph = physics.plane_point(cam, u0, fh) if np.isfinite(u0[0]) else np.r_[fh, 1.5]; ph[2] = np.clip(ph[2], .05, 3.5)
         pe = None
         if i1 is not None:
             fr = _front_m(C, i1, side1, _feet_m(C, sidx, i1, side1))
