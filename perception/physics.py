@@ -27,19 +27,26 @@ def plane_point(cam, uv, feet_xy):
     C = cam['C']; d = camera.ray(cam, uv); n = np.array([feet_xy[0] - C[0], feet_xy[1] - C[1], 0.0]); n /= np.linalg.norm(n)
     s = n @ (np.array([feet_xy[0], feet_xy[1], 0]) - C) / (n @ d); return C + s * d
 
-def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0, fix_start=False):
+CONTACT_W = 0.0   # >0: soft penalty (px per m) on a contact farther than REACH_HI from the hitter's wrist (3D body at the hit frame only)
+CONTACT_PW = 1.0   # with a wrist: the hitter-plane start prior is scaled by this (0 = the reach prior replaces it)
+REACH_HI = 0.75   # m: wrist to string-bed centre 0.6 plus about half the head
+def _contact(c, wrist): return np.r_[CONTACT_W * max(0.0, np.min(np.linalg.norm(np.reshape(wrist, (-1, 3)) - c, axis=1)) - REACH_HI)]   # wrist: (3,) or (k,3), nearest counts
+def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0, fix_start=False, wrist=None):
     """uv: (n,2) tracked pixels from the hit frame to the next hit; vis: (n,) bool. p_hit: 3D prior for the start;
     p_end: 3D prior for the end point (next hit point) or None. Returns dict(P (n,3), rms_px, p0, v0)."""
     n = len(uv); T = (n - 1) * dt
     v_init = ((p_end - p_hit) / max(T, dt) if p_end is not None else np.zeros(3)) + np.array([0, 0, 0.5 * G * T])
     def res(x):
         P = simulate(x[:3], x[3:], n, dt); q = camera.project(cam, P)
-        r = [((q - uv)[vis]).ravel(), w_prior * (x[:3] - p_hit)]
+        r = [((q - uv)[vis]).ravel(), w_prior * pw * (x[:3] - p_hit)]
         if p_end is not None: r.append(w_end * (P[-1] - p_end))
         if FLOOR_W: r.append(FLOOR_W * np.minimum(0.0, P[:last + 1, 2]))
+        if CONTACT_W and wrist is not None: r.append(_contact(x[:3], wrist))
         return np.concatenate(r)
     last = int(np.nonzero(vis)[0].max()) if np.any(vis) else n - 1
-    lo = np.r_[p_hit[:2] - 1.0, 0.05, -110, -110, -110]; hi = np.r_[p_hit[:2] + 1.0, 3.8, 110, 110, 110]
+    withw = bool(CONTACT_W) and wrist is not None; pw = CONTACT_PW if withw else 1.0
+    cxy = np.reshape(wrist, (-1, 3)).mean(0)[:2] if withw and CONTACT_PW < 1 else p_hit[:2]   # search box around the hand when the plane prior is weakened
+    lo = np.r_[cxy - 1.0, 0.05, -110, -110, -110]; hi = np.r_[cxy + 1.0, 3.8, 110, 110, 110]
     if fix_start:   # shared contact with the previous flight: the start point is given, only the launch velocity is free
         lo[:3] = p_hit - 0.03; hi[:3] = p_hit + 0.03
     if DIR:   # a stroke sends the shuttle toward the opponent's side: the court-length velocity must point at the net
@@ -85,9 +92,11 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
     def unpack(x): return x.reshape(K, 6)
     def block(X, k):   # residual pieces of flight k (reprojection, contact prior, join to the next contact, net)
         s = segs[k]; P = simulate(X[k, :3], X[k, 3:], n[k], dt); q = camera.project(cam, P)
-        r = [((q - s['uv'])[s['vis']]).ravel(), w_prior * s.get('wp', 1.0) * (X[k, :3] - s['p_hit'])]
+        pw = CONTACT_PW if (CONTACT_W and s.get('wrist') is not None) else 1.0
+        r = [((q - s['uv'])[s['vis']]).ravel(), w_prior * s.get('wp', 1.0) * pw * (X[k, :3] - s['p_hit'])]
         if k + 1 < K and s.get('joins', True): r.append(w_join * (P[-1] - X[k + 1, :3]))
         if s.get('end_target') is not None: r.append(w_join * (P[-1] - s['end_target']))   # joins a flight kept fixed
+        if CONTACT_W and s.get('wrist') is not None: r.append(_contact(X[k, :3], s['wrist']))
         if NET_W and s.get('answered'):   # the opponent hit the next shot, so this flight cleared the net
             y = P[:, 1]; c = np.where(np.diff(np.sign(y - 6.7)) != 0)[0]
             if len(c):

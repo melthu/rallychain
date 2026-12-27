@@ -20,6 +20,7 @@ HIGH_W = 10.0   # adopted 2026-12-26; contact-prior weight multiplier in the who
 REACH = (0.5, 1.5)   # adopted 2026-12-26; (r, z1): low contacts are reached in front of the feet: move the hitter plane r*(1 - z/z1) m toward the net (z = contact height from the feet plane, none above z1)
 ANKLE_PX = None   # (near, far): move the ankle pixel down by this share of the player's box height before mapping (pose keypoints sit above the sole, more on the small far player)
 FRONT_FOOT = True   # contact plane through the hitter's front ankle (closest to the net) instead of the feet midpoint
+WRIST = None   # callable(match, frame row i0, side) -> hitter's 3D wrist at the hit frame (or None); used with physics.CONTACT_W
 JOINT = True   # refit the rally jointly with shared contacts (physics.fit_joint)   # last flight: cut the track where the shuttle stops moving   # CHAIN: next flight starts at this flight's fitted end (shared contact point)
 
 def mb_contact(cam, J, J2, uv, feet_xy, hscale):
@@ -132,14 +133,15 @@ def build(match, S, rallies=None, pose_stride=1):
                     ft = dict(ft, P=Pe[:r_[0] + 1] if len(r_) else Pe)
                 else: ft = dict(ft, P=ft['P'][:int(np.where(ft['S'] == 2)[0][0]) + 1])
             else:
-                ft = physics.fit(cam, uv, v, dt, p_hit, p_end, w_end=W_END, fix_start=chained)
+                wr = WRIST(match, int(i0), sides[k]) if WRIST is not None else None
+                ft = physics.fit(cam, uv, v, dt, p_hit, p_end, w_end=W_END, fix_start=chained, wrist=wr)
             P = ft['P']; prev_end = (end, P[-1].copy()) if i1 is not None else None
             if i1 is None and FEW and v.sum() < FEW:   # too little track to extrapolate a landing
                 P = P[:int(np.where(v)[0][-1]) + 1]
             if i1 is None:  # last flight: stop where it reaches the floor
                 below = np.where(P[:, 2] <= 0)[0]
                 if len(below): P = P[:below[0] + 1]; P[-1, 2] = 0
-            segs.append(dict(side=sides[k], uv=uv.astype(float), vis=v, p_hit=p_hit, wp=HIGH_W if p_hit[2] > (HIGH_FOOT or 1.8) else 1.0, p_end=p_end, p0=ft['p0'], v0=ft['v0'], i0=int(i0), end=end, last=i1 is None))
+            segs.append(dict(side=sides[k], uv=uv.astype(float), vis=v, p_hit=p_hit, wp=HIGH_W if p_hit[2] > (HIGH_FOOT or 1.8) else 1.0, p_end=p_end, p0=ft['p0'], v0=ft['v0'], i0=int(i0), end=end, last=i1 is None, wrist=WRIST(match, int(i0), sides[k]) if WRIST is not None else None))
             flights.append(dict(i0=int(i0), n=len(P), P=P.round(3).tolist(), rms_px=ft['rms_px'], speed0=ft['speed0'], side=sides[k]))
             checks.append(dict(match=match, set=s, rally=r, k=k, rms_px=ft['rms_px'], med_px=ft['med_px'], speed0=ft['speed0'],
                                z0=float(ft['p0'][2]), last=i1 is None, land_x=float(P[-1, 0]), land_y=float(P[-1, 1])))
