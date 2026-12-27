@@ -189,7 +189,7 @@ def fit_namer(D, inp, good, tr, es, seed, a):
     for ep in range(60):
         net.train(); pm = torch.randperm(len(f))
         for i in range(0, len(f), 512):
-            b = pm[i:i + 512]; ce, l1 = loss(X["f"][b], f[b]); opt.zero_grad(); (ce + 0.3 * l1).backward(); opt.step()
+            b = pm[i:i + 512]; ce, l1 = loss(X["f"][b], f[b.numpy()]); opt.zero_grad(); (ce + 0.3 * l1).backward(); opt.step()
         net.eval()
         with torch.no_grad():
             ce, l1 = loss(X["v"], v)
