@@ -23,11 +23,14 @@ from .data import N_TYPES
 from .lgbm_features import build
 
 NET_Y, MID_X = 480.0, 175.0
+PACE = 30.0      # frames between hits before a match has 20 of them
 PTS = ["hit", "landing", "player_location", "opponent_location"]
 
 
 def _hitter_flip(d: pd.DataFrame) -> np.ndarray:
-    """True where the target row's hitter stands on the far half (y < net) this rally."""
+    """True where the target row's hitter stands on the far half (y < net) this rally. Video rows carry the side."""
+    if "far" in d:
+        return d.far.astype(bool).to_numpy()
     pv = d.player_location_cy.fillna(d.hit_cy)
     side = (pv > NET_Y).groupby([d.rally_id, d.hitter]).transform("mean")
     return (side < 0.5).to_numpy()
@@ -180,7 +183,11 @@ def memory2_block(d, alpha=5.0, recent=8):
 
 def tempo_block(d, g):
     X = pd.DataFrame(index=d.index)
-    med = d.groupby("match").frame_num.transform(lambda s: s.diff().clip(1, 200).median())
+    if "far" in d:      # video: the match's pace up to this stroke, not the whole match's
+        c = d.frame_num.groupby(d.rally_id, sort=False).diff().clip(1, 200)
+        med = c.groupby(d.match, sort=False).transform(lambda s: s.expanding(20).median()).fillna(PACE)
+    else:
+        med = d.groupby("match").frame_num.transform(lambda s: s.diff().clip(1, 200).median())
     gap = g.frame_num.diff()
     gap = gap.where((gap > 0) & (gap < 300))
     X["tempo1"] = gap / med                       # flight time of stroke t (target contact - t contact)

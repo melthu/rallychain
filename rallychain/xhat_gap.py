@@ -77,6 +77,7 @@ def _xhat_rows(x: pd.DataFrame, lab: pd.DataFrame) -> pd.DataFrame:
     nA, nB = names.name_A.reindex(x.match).to_numpy(), names.name_B.reindex(x.match).to_numpy()
     r["opponent"] = np.where(x.hitter.to_numpy() == nA, nB, nA)
     r["y"] = x.type.map(TYPE2ID).fillna(UNKNOWN_ID).astype(int).to_numpy()
+    r["far"] = (x.side == "far").to_numpy()
     for p in PTS:
         r[f"{p}_cx"], r[f"{p}_cy"] = x[f"{p}_cx"].to_numpy(), x[f"{p}_cy"].to_numpy()
     for c in VIDEO_MISSING:
@@ -144,6 +145,7 @@ def xhat_features(lab: pd.DataFrame, x: pd.DataFrame, build) -> tuple[pd.DataFra
         is_ph = t.lab_idx.isin(ph.lab_idx) & t.frame_num.isna()
         prev_h = t.groupby("rally_id").hitter.shift(1)
         prev_o = t.groupby("rally_id").opponent.shift(1)
+        t["far"] = t.far.astype(object).where(~is_ph, ~t.groupby("rally_id").far.shift(1).fillna(True).astype(bool)).astype(bool)
         t.loc[is_ph, "hitter"] = prev_o[is_ph]
         t.loc[is_ph, "opponent"] = prev_h[is_ph]
         Fk = build(t)
