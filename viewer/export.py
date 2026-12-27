@@ -11,6 +11,8 @@ index counts from the rally's first frame, which is clip frame 0): match, set, r
 flights[{hit_frame, side, hitter, type_pred, rms_px, P}], shuttleset[{hit_frame, shot, player, landing}],
 frames[{shuttle_px [u, v, visible], players [near, far] or null, each {feet, kp: 17 COCO joints or null}}].
 Pose is stood upright from 2D joints ('flat'); a 3D pose model fills the same `kp` and sets "pose_kind": "3d".
+A player may also have racket {grip, head (middle of the strings), seen (false if filled in), normal (optional)} and
+toes [left, right].
 
 The page also needs three.min.js and OrbitControls.js from three@0.128.0 beside it. Clips are broadcast footage: they stay
 out of this repository."""
@@ -30,11 +32,20 @@ def match_shots(flights, labels):
     return out
 
 
+def player(p):
+    out = dict(feet=p['feet'], j=p['kp'])
+    if p.get('racket'):
+        out['r'] = p['racket']
+    if p.get('toes'):
+        out['t'] = p['toes']
+    return out
+
+
 def convert(J, title, clip):
     L = [s for s in J['shuttleset'] if s['shot'] != 'unknown' or s['landing']]   # unlabelled shots carry no usable time or landing
     m = match_shots(J['flights'], L)
     ss = lambda s: dict(frame=s['hit_frame'], type=s['shot'], hitter=s['player'], land=s['landing'])
-    pose = {side: [fr['players'][k] and dict(feet=fr['players'][k]['feet'], j=fr['players'][k]['kp']) for fr in J['frames']]
+    pose = {side: [fr['players'][k] and player(fr['players'][k]) for fr in J['frames']]
             for k, side in enumerate(('near', 'far'))}
     return dict(match=J['match'], title=title, set=J['set'], rally=J['rally'], fps=J['fps'], n=J['n_frames'], clip=clip,
                 cam={k: J['camera'][k] for k in 'KRt'}, pose_kind=J.get('pose_kind', 'flat'), pose=pose,
@@ -63,7 +74,7 @@ if __name__ == '__main__':
         json.dump(out, open(f'{site}/data/{name}.json', 'w'), separators=(',', ':'))
         shutil.copyfile(f'{src}/{name}.mp4', f'{site}/clips/{name}.mp4')
         index.append(dict(group=group, title=title, note=note, data=f'data/{name}.json', error=median_error(out)))
-        if before:
+        if before and os.path.exists(f'{before}/{name}.json'):
             old = convert({**json.load(open(f'{before}/{name}.json')), 'shuttleset': J['shuttleset']}, title, f'clips/{name}.mp4')
             json.dump(old, open(f'{site}/data/{name}.before.json', 'w'), separators=(',', ':'))
             index[-1].update(before=f'data/{name}.before.json', before_error=median_error(old))
