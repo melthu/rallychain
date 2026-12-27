@@ -74,6 +74,17 @@ def fit(Z, f, a):
         # one vote per rally and second, long rallies capped, so that a few very long ones do not decide the fit
         n = on.sum(1, keepdim=True).clamp(min=1); W = on / n * n.clamp(max=a.cap * 10) * weigh[ix.clamp(min=0)]; L = (Fn.binary_cross_entropy_with_logits(w, y, reduction="none") * W).sum() / W.sum()
         return L, a.end_w * Fn.cross_entropy(e[k >= 0], k[k >= 0]) if a.end_w else 0 * L, W.sum()
+    d = Z["d"]; seen = (d.step >= 0).to_numpy(); some = np.random.default_rng(0).permutation(sets[0])[:len(sets[2])]; hist = []
+
+    def at_hits(rs):                               # log loss just before each ShuttleSet stroke of these rallies, by strokes still to come (0, 1, 2-3, 4+), without dropout or noise
+        net.eval(); p = np.full(len(use), np.nan)
+        with torch.no_grad():
+            for b in batches(rs, False):
+                tok, ix, _ = get(b); w = net(tok)[0].sigmoid(); m = ix >= 0; p[ix[m].numpy()] = w[m].numpy()
+        k = np.flatnonzero(seen & d.R.isin(rs).to_numpy()); q = p[d.step.to_numpy()[k]]; q = np.where(d.far.to_numpy()[k], 1 - q, q); k, q = k[np.isfinite(q)], q[np.isfinite(q)]; l = -np.log(np.where(d.win.to_numpy()[k] == 1, q, 1 - q).clip(1e-6)); g = np.digitize(d.to_end.to_numpy()[k], [1, 2, 4])
+        return [l.mean(), *(l[g == j].mean() for j in range(4))]
+    if a.curve:
+        hist.append([at_hits(some), at_hits(sets[2])])
     if a.mode == "tune":
         old = list(net.body.parameters()); groups = [dict(params=old, lr=a.lr * a.keep), dict(params=net.win.parameters())]
     else:
@@ -87,6 +98,8 @@ def fit(Z, f, a):
         with torch.no_grad():
             v = np.array([[float(q) for q in loss(b, False)] for b in batches(sets[1], False)]); v = (v[:, :2] * v[:, 2:]).sum(0) / v[:, 2].sum()
         print(f"  fold {f} ep {ep} inner win {v[0]:.4f} end {v[1]:.4f} | train {np.mean(tr, 0).round(4)} ({time.time() - T0:.0f}s)", flush=True)
+        if a.curve:                                # for the picture only: the held-out fold never picks the epoch
+            hist.append([at_hits(some), at_hits(sets[2])]); print(f"    at the hits: training rallies {hist[-1][0][0]:.4f}, held-out {hist[-1][1][0]:.4f}", flush=True); os.makedirs("/tmp/rallywin", exist_ok=True); np.save(f"/tmp/rallywin/{a.tag}_s{a.seed}_f{f}_curve.npy", hist)
         if v[0] < best - 1e-5:
             best, bad, state = v[0], 0, {k: q.clone() for k, q in net.state_dict().items()}
         else:
@@ -105,7 +118,7 @@ def main():
     ap.add_argument("--folds", nargs="+", type=int, default=[0, 1, 2, 3, 4]); ap.add_argument("--seed", type=int, default=0); ap.add_argument("--threads", type=int, default=1); ap.add_argument("--memory", type=int, default=0)
     ap.add_argument("--d", type=int, default=64); ap.add_argument("--blocks", type=int, default=2); ap.add_argument("--drop", type=float, default=0.2); ap.add_argument("--head-drop", type=float, default=0.3); ap.add_argument("--hidden", type=int, default=32)
     ap.add_argument("--lr", type=float, default=1e-3); ap.add_argument("--keep", type=float, default=0.2, help="learning rate of the body, as a share of the head's"); ap.add_argument("--wd", type=float, default=0.05); ap.add_argument("--aug", type=float, default=0.1); ap.add_argument("--end-w", type=float, default=0.2)
-    ap.add_argument("--after", type=float, default=0.0, help="weight of moments after the rally's last hit: the forecasts asked for all come before a hit"); ap.add_argument("--cap", type=float, default=15, help="seconds after which a longer rally no longer weighs more"); ap.add_argument("--batch", type=int, default=2500); ap.add_argument("--epochs", type=int, default=8); ap.add_argument("--patience", type=int, default=3)
+    ap.add_argument("--curve", action="store_true", help="also save the log loss at the hits after every epoch, on training and on held-out rallies"); ap.add_argument("--after", type=float, default=0.0, help="weight of moments after the rally's last hit: the forecasts asked for all come before a hit"); ap.add_argument("--cap", type=float, default=15, help="seconds after which a longer rally no longer weighs more"); ap.add_argument("--batch", type=int, default=2500); ap.add_argument("--epochs", type=int, default=8); ap.add_argument("--patience", type=int, default=3)
     a = ap.parse_args(); torch.set_num_threads(a.threads); Z = pickle.load(open(a.prep, "rb"))
     for f in a.folds:
         fit(Z, f, a)
