@@ -4,13 +4,13 @@
 #   scripts/eval/retrain_call.sh XHAT.csv TAG MOVEMENT_DIR TRACKS_DIR PERCEPTION_DIR
 #
 # Matches flagged damaged_clip are left out. The stroke file must use a shot's flight, landing and type only from video up to
-# the end of that shot; cut_rule_check.py runs first and must report 0 inputs that change. The shot still in the air is refitted
+# the end of that shot (end_refit.py takes out what the shuttle tracker sees up to 2 frames later); cut_rule_check.py runs first and must report 0 inputs that change. The shot still in the air is refitted
 # here from the tracks, 0.3 s before the hit (cut0.3.npz) and at every 0.1 s step (live.npz). One core per job, JOBS=4 at once
 # (NETS=3 for the whole-rally network, which needs ~4 GB each). Every step skips what is already in $W. REF_HIT, REF_EARLY: saved calls to compare with.
 set -euo pipefail
 X=$(realpath "$1"); TAG=$2; MV=$(realpath "$3"); TR=$(realpath "$4"); PC=$(realpath "$5"); J=${JOBS:-4}; SEEDS=${SEEDS:-0 1 2}; NETSEEDS=${NETSEEDS:-0}
 cd "$(dirname "$0")/../.."; W=${WORK:-/tmp/retrain_$TAG}; mkdir -p "$W"; export OMP_NUM_THREADS=1 PYTHONWARNINGS=ignore
-[[ -f $W/x.csv ]] || python3 - "$X" "$W/x.csv" <<'P'
+[[ -f $W/raw.csv ]] || python3 - "$X" "$W/raw.csv" <<'P'
 import sys
 import pandas as pd
 x = pd.read_csv(sys.argv[1]); n = x.match.nunique()
@@ -18,6 +18,7 @@ if "damaged_clip" in x:
     x = x[~x.damaged_clip.astype(bool)].drop(columns="damaged_clip")
 x.to_csv(sys.argv[2], index=False); print(f"{len(x)} strokes, {x.match.nunique()} of {n} matches")
 P
+[[ -f $W/x.csv ]] || python3 scripts/eval/end_refit.py --file "$W/raw.csv" --tracks "$TR" --move-dir "$MV" --perception "$PC" --out "$W/x.csv" --procs "$J"
 python3 scripts/eval/cut_rule_check.py --file "$W/x.csv" --rounds 4 --procs "$J" | tee "$W/check.log"
 [[ $(grep -c ", 0 inputs change" "$W/check.log") == 4 ]] || { echo "inputs use what is not known yet"; exit 1; }
 [[ -f $W/cut0.3.npz ]] || python3 scripts/eval/cut_refit.py --file "$W/x.csv" --tracks "$TR" --move-dir "$MV" --perception "$PC" --cut 0.3 --out "$W/cut0.3.npz" --procs "$J"

@@ -4,7 +4,7 @@
 
 For every predicted hit k with an earlier hit in its rally, flight k-1 is fitted (perception/flight3d.py fit_flights,
 least-squares camera) on the frames from hit k-1 to the cutoff (rallychain/flight/movement.py cutoffs). Not used: where
-the flight ends, who hits it next, or any later frame. The feet in --move-dir and
+the flight ends, who hits it next, or any later frame (a sighting whose tracker block ends after the cutoff included). The feet in --move-dir and
 --tracks/<match>/H.npy must use the same court. --perception: folder with flight3d.py, physics.py, camera.py of
 branch claude/perception-hillclimb (3a314f6; 73ba01e for the corrected court). Output rows follow the hits table; NaN = fewer than 3 tracked frames.
 Columns (hitter k's frame): launch u, d, z, logv, elev, azim in the OPPONENT's frame; where the fit puts the shuttle at
@@ -20,7 +20,7 @@ import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from rallychain.flight.movement import cutoffs  # noqa: E402
+from rallychain.flight.movement import BLOCK, cutoffs, settled  # noqa: E402
 from rallychain.flight.seq import hits_table, label_rate  # noqa: E402
 from rallychain.splits import assert_no_canary, assert_no_test  # noqa: E402
 
@@ -46,7 +46,7 @@ def one(job):
         out[r, 14] = q.since - q.cut
         if i1 - i0 < 3:
             continue
-        R = raw.reindex(cf[i0:i1 + 1]); uv = R[["X", "Y"]].to_numpy(float); v = R.Visibility.fillna(0).to_numpy() > 0
+        R = raw.reindex(cf[i0:i1 + 1]); uv = R[["X", "Y"]].to_numpy(float); v = R.Visibility.fillna(0).to_numpy() > 0; v &= settled(cf[i0:i1 + 1], cf[i1], a.block)
         jump = np.r_[False, np.linalg.norm(np.diff(uv, axis=0), axis=1) > 90] & v & np.r_[False, v[:-1]]; v &= ~jump
         if v.sum() < 3:
             continue
@@ -78,7 +78,7 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("file", "tracks", "move-dir", "perception", "out"):
         ap.add_argument(f"--{k}", required=True)
-    ap.add_argument("--cut", type=float, required=True); ap.add_argument("--procs", type=int, default=4); ap.add_argument("--limit", type=int)
+    ap.add_argument("--cut", type=float, required=True); ap.add_argument("--procs", type=int, default=4); ap.add_argument("--limit", type=int); ap.add_argument("--block", type=int, default=BLOCK, help="frames the shuttle tracker reads at a time: a sighting counts once its block has ended (1 = at once)")
     a = ap.parse_args(); raw = pd.read_csv(a.file); assert_no_test(raw.match); assert_no_canary(raw.match)
     x = label_rate(hits_table(raw)); x["cut"] = cutoffs(x, a.cut); x["since"] = x.groupby("rally_id").frame.diff() / x.fps
     G = [(g, a) for _, g in x.groupby("match", sort=False)][:a.limit]; out = np.full((len(x), 15), np.nan)

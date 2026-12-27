@@ -18,6 +18,13 @@ import pandas as pd
 LAGS = np.array([0.0, 0.1, 0.2, 0.3, 0.45])
 JOINTS = ["nose", "lsho", "rsho", "lelb", "relb", "lwri", "rwri", "lhip", "rhip", "lknee", "rknee", "lank", "rank"]
 CONF = 0.3
+BLOCK = 3        # frames the shuttle tracker (WASB) reads at a time
+
+
+def settled(clip_frame, t, block=BLOCK):
+    """Which shuttle sightings are known at clip frame t: the tracker reads the clip in separate blocks of `block` frames
+    (0-2, 3-5, ...), so a sighting exists only once the last frame of its block has been seen."""
+    return np.asarray(clip_frame) // block * block + block - 1 <= t
 
 
 def cutoffs(x: pd.DataFrame, cut: float):

@@ -21,7 +21,7 @@ import pandas as pd
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT)
-from rallychain.flight.movement import CONF, JOINTS  # noqa: E402
+from rallychain.flight.movement import BLOCK, CONF, JOINTS, settled  # noqa: E402
 from rallychain.flight.seq import hits_table, label_rate  # noqa: E402
 from rallychain.splits import assert_no_canary, assert_no_test  # noqa: E402
 
@@ -64,11 +64,11 @@ def one(job):
         V = V & ~(np.r_[False, np.linalg.norm(np.diff(UV, axis=0), axis=1) > 90] & np.r_[False, V[:-1]])
         hi = np.array([int(np.argmin(np.abs(lf - f))) for f in h.frame]) if h is not None else np.array([], int); start = {}
         for i in range(0, len(d), stride):
-            k = np.searchsorted(hi, i, "right") - 1; r = dict(i=ix[i], set=st, rally=ra, frame=lf[i], hit=h.index[k] if k >= 0 else -1, since=(i - hi[k]) * dt if k >= 0 else np.nan, seen=V[max(0, i - 1):i + 1].any()); R.append(r)
-            w = [i - n for n in (0, 1) if i >= n and V[i - n]]; r["sight"] = sight(UV[w[0]]) if w else [np.nan] * 4
+            k = np.searchsorted(hi, i, "right") - 1; r = dict(i=ix[i], set=st, rally=ra, frame=lf[i], hit=h.index[k] if k >= 0 else -1, since=(i - hi[k]) * dt if k >= 0 else np.nan, seen=(u := np.flatnonzero(settled(cf[max(0, i - a.block):i + 1], cf[i], a.block))[-2:] + max(0, i - a.block)).size > 0 and V[u].any()); R.append(r)
+            w = [n for n in u[::-1] if V[n]]; r["sight"] = sight(UV[w[0]]) if w else [np.nan] * 4
             if k < 0 or i - hi[k] < 3 or (i - hi[k]) * dt > LONGEST:
                 continue
-            j = hi[k]; v = V[j:i + 1]
+            j = hi[k]; v = V[j:i + 1] & settled(cf[j:i + 1], cf[i], a.block)
             if v.sum() < 3:
                 continue
             if k not in start:
@@ -87,7 +87,7 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("file", "tracks", "move-dir", "perception", "out"):
         ap.add_argument(f"--{k}", required=True)
-    ap.add_argument("--procs", type=int, default=4); ap.add_argument("--limit", type=int); ap.add_argument("--iters", type=int, default=30)
+    ap.add_argument("--procs", type=int, default=4); ap.add_argument("--limit", type=int); ap.add_argument("--iters", type=int, default=30); ap.add_argument("--block", type=int, default=BLOCK, help="frames the shuttle tracker reads at a time: a sighting counts once its block has ended (1 = at once)")
     a = ap.parse_args(); raw = pd.read_csv(a.file); assert_no_test(raw.match); assert_no_canary(raw.match)
     x = label_rate(hits_table(raw)); G = [(i, g, a) for i, (_, g) in enumerate(x.groupby("match", sort=False))][:a.limit]; names = [g.match.iloc[0] for _, g, _ in G]
     with mp.get_context("fork").Pool(a.procs) as pool:
