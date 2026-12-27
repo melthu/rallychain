@@ -12,7 +12,7 @@ python3 scripts/eval/win_check.py --prep "$P"
 {
   for a in 3d_nobody labels_noscore labels; do [[ -f $O/${a}_s0.npz ]] || echo "python3 scripts/eval/win_trees.py --prep $P --out $O --arms $a"; done
   for f in 0 1 2 3 4; do [[ -f $O/state_s0_fold$f.npz ]] || echo "python3 scripts/eval/win_probe.py --prep $P --start '$W' --out $O --tag state --folds $f"; done
-} | xargs -P 4 -d '\n' -n 1 bash -c
+} | xargs -r -P 4 -d '\n' -n 1 bash -c
 python3 scripts/eval/win_probe.py --prep "$P" --start "$W" --out "$O" --tag state --merge
 S="python3 scripts/eval/win_stack.py --prep $P --dir $O"
 $S --name score --score; $S --name 3d_score --score --runs state_s0; $S --name 3d_labels --score --runs state_s0 labels_s0
