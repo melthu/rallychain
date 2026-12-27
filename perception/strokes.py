@@ -10,7 +10,7 @@ from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)
 FOLDS = pd.read_csv(f'{ROOT}/splits/folds.csv')
-CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, no_rally_len=False, hit_main_thr=0.85, no_seg_time=False, hit_ignore_bad=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
+CFG = dict(sameside=0, sameside_flip=0.0, pl_stage=False, f3net=False, type_w={}, camfit=False, cut_next=False, flight2d=False, hit_main=False, type_jitter=(), type_n_est=400, type_leaves=31, swing=False, f3d=False, land3d=True, ends_rule=False, ends_auto=False, pose_scene=False, clockfix=False, no_rally_len=False, hit_main_thr=0.85, no_seg_time=False, no_seg_end=False, hit_ignore_bad=False, neg_keep=0.15, thr=0.35, min_gap=6, smooth=1, n_est=300, lr=0.05, leaves=63)
 
 def ready():
     return sorted(m for m in FOLDS.match if os.path.exists(f'{WORK}/{m}/features.done') and m not in TEST)
@@ -39,7 +39,7 @@ def fit_hit(ms, gold, seed):
     rng = np.random.default_rng(seed); parts = []
     for m in ms:
         F = frames(m, gold); keep = (F.y > 0) | ((F.y == 0) & (rng.random(len(F)) < CFG['neg_keep'])); parts.append(F[keep])
-    T = pd.concat(parts); cols = [c for c in framefeat.feature_cols(T) if not (CFG.get('no_seg_time') and c in ('t_in_seg', 't_to_end'))]   # position in the clip: learns where ShuttleSet clips start/end
+    T = pd.concat(parts); cols = [c for c in framefeat.feature_cols(T) if not (CFG.get('no_seg_time') and c in ('t_in_seg', 't_to_end')) and not (CFG.get('no_seg_end') and c == 't_to_end')]   # position in the clip: learns where ShuttleSet clips start/end
     clf = lgb.LGBMClassifier(n_estimators=CFG['n_est'], learning_rate=CFG['lr'], num_leaves=CFG['leaves'], subsample=0.8, subsample_freq=1,
                              colsample_bytree=0.7, random_state=seed, verbose=-1)
     clf.fit(T[cols], T.y); return clf, cols
