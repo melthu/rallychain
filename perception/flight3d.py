@@ -4,7 +4,7 @@ Priors: flight starts at the hit point (shuttle pixel back-projected onto the ve
 when there is a next hit, ends at the receiver's hit point. Used as type/landing features; nothing here sees gold.
 feats(match, F, S) -> DataFrame aligned with S (needs columns i, seg, side; sorted by seg, i)."""
 import os, pickle, numpy as np, pandas as pd
-import camera, physics, framefeat
+import camera, physics, framefeat, contact3d
 # (near, far) share of box height to move the ankle pixel down (see rally3d.ANKLE_PX). Set it with env RC_ANKLE_PX='0.03,0.11' so worker
 # processes inherit it; it is part of the cache name, so fits with and without it never mix.
 ANKLE_PX = tuple(float(x) for x in os.environ['RC_ANKLE_PX'].split(',')) if os.environ.get('RC_ANKLE_PX') else None
@@ -17,8 +17,11 @@ FIX = os.environ.get('RC_F3FIX', '1') == '1'; ZMIN, SIDE, NET_W = (0.2, 0.3, 100
 # last-shot model (on unless RC_F3LAST=0), same as rally3d.LAST_V2: the rally's last flight is fitted with physics.fit_last (stops in
 # the net or rests on the floor) on the track up to the first 10-frame gap, at most 2.5 s, and its landing is where that model comes to rest
 LAST = FIX and os.environ.get('RC_F3LAST', '1') == '1'
+# contact reach prior (off unless RC_CONTACT_W>0, bodies from RC_BODIES): soft penalty on a hit point farther than physics.REACH_HI from the
+# hitter's nearer 3D wrist, body at the hit frame only (else up to 2 frames before; never later frames). Part of the cache name.
+CONTACT_W = float(os.environ.get('RC_CONTACT_W', '0'))
 EXTRA = ['f3_x0', 'f3_y0', 'f3_med_px_toland', 'f3_ends_net']   # stored in the cache for the export, not model features
-def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + ('_causal' if CAUSAL_START else '') + ('_ank%g_%g' % ANKLE_PX if ANKLE_PX else '') + '.pkl'
+def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + ('_causal' if CAUSAL_START else '') + ('_ank%g_%g' % ANKLE_PX if ANKLE_PX else '') + ('_cw%g' % CONTACT_W if CONTACT_W else '') + '.pkl'
 COLS = ['f3_z0', 'f3_speed', 'f3_elev', 'f3_vdepth', 'f3_vlat', 'f3_apex', 'f3_endz', 'f3_end_dnet', 'f3_end_x', 'f3_land_dnet',
         'f3_land_x', 'f3_land_t', 'f3_dur', 'f3_rms', 'f3_nvis', 'f3_hit_dnet']
 
@@ -45,6 +48,7 @@ def fit_flights(cam, flights, dt, iters=30, w_prior=30.0, w_end=10.0, fs=8.0):
     L = np.array([min(len(f['uv']), n) for f in flights])
     UV = np.zeros((B, n, 2)); VIS = np.zeros((B, n), bool); PH = np.array([f['ph'] for f in flights], float)
     PE = np.array([f['pe'] if f['pe'] is not None else f['ph'] for f in flights], float); HE = np.array([f['pe'] is not None for f in flights])
+    WRB = np.array([f['wr'] if f.get('wr') is not None else np.zeros((2, 3)) for f in flights], float); HW = np.array([f.get('wr') is not None for f in flights])
     for b, f in enumerate(flights):
         UV[b, :L[b]] = f['uv'][:L[b]]; VIS[b, :L[b]] = f['vis'][:L[b]]
     UV = np.nan_to_num(UV)
@@ -58,12 +62,14 @@ def fit_flights(cam, flights, dt, iters=30, w_prior=30.0, w_end=10.0, fs=8.0):
     x = np.clip(np.c_[PH, np.clip(vi, -100, 100)], lo + 1e-6, hi - 1e-6)
     ar = np.arange(B)
     def resid(X, rep=1):
-        uv, vis, ph, pe, he, ll, an = (np.repeat(a, rep, 0) for a in (UV, VIS, PH, PE, HE, L, ANS))
+        uv, vis, ph, pe, he, ll, an, wrb, hw = (np.repeat(a, rep, 0) for a in (UV, VIS, PH, PE, HE, L, ANS, WRB, HW))
         P, _, _ = _sim(X, n, dt); q = _proj(cam, P)
         rp = (q - uv) * vis[..., None]
         rh = w_prior * (X[:, :3] - ph)
         re = w_end * (P[np.arange(len(X)), ll - 1] - pe) * he[:, None]
         out = [rp.reshape(len(X), -1), rh, re]
+        if CONTACT_W:   # reach prior, robust-weighted like the pixels (column 2n+6, see weights)
+            dw = np.linalg.norm(X[:, None, :3] - wrb, axis=2).min(1); out.append((CONTACT_W * np.maximum(0, dw - physics.REACH_HI) * hw)[:, None])
         if NET_W:   # opponent answered: the flight cleared the net
             y = P[..., 1].copy(); t_ = np.arange(n)[None]; y = np.where(t_ < ll[:, None], y, y[np.arange(len(X)), ll - 1][:, None])
             sg = np.sign(y - 6.7); ch = sg[:, 1:] != sg[:, :-1]; has = ch.any(1); k = ch.argmax(1); i_ = np.arange(len(X))
@@ -75,7 +81,9 @@ def fit_flights(cam, flights, dt, iters=30, w_prior=30.0, w_end=10.0, fs=8.0):
     def cost(r, w): return (w * r ** 2).sum(1)
     def weights(r):
         w = np.ones_like(r); k = 2 * n
-        w[:, :k] = 1 / np.sqrt(1 + (r[:, :k] / fs) ** 2); return w
+        w[:, :k] = 1 / np.sqrt(1 + (r[:, :k] / fs) ** 2)
+        if CONTACT_W: w[:, k + 6] = 1 / np.sqrt(1 + (r[:, k + 6] / fs) ** 2)
+        return w
     r = resid(x); w = weights(r); c = cost(r, w)
     for _ in range(iters):
         Xp = np.repeat(x[:, None], 6, 1) + np.eye(6)[None] * eps[None, None]       # (B,6,6)
@@ -183,7 +191,11 @@ def feats(m, F, S, C=None, cache=None):
         if i1 is not None:
             fr = _front_m(C, i1, side1, _feet_m(C, sidx, i1, side1))
             pe = physics.plane_point(cam, (sx[i1], sy[i1]), fr) if np.isfinite(sx[i1]) else np.r_[fr, 1.5]; pe[2] = np.clip(pe[2], .05, 3.5)
-        todo.append((key, dict(uv=uv, vis=v, ph=ph, pe=pe, ans=i1 is not None and side1 != side, pkey=pkey)))
+        wr = None
+        if CONTACT_W:
+            WR = contact3d.wrists(m, cam, C['feet']); sl = 0 if side == 'near' else 1
+            wr = next((WR[(j, sl)] for j in (i0, i0 - 1, i0 - 2) if (j, sl) in WR), None)
+        todo.append((key, dict(uv=uv, vis=v, ph=ph, pe=pe, ans=i1 is not None and side1 != side, pkey=pkey, wr=wr)))
     lasts = [t for t in todo if t[0][1] is None] if LAST else []; todo = [t for t in todo if t[0][1] is not None or not LAST]
     # batch by length to limit padding
     todo.sort(key=lambda t: len(t[1]['uv']))
