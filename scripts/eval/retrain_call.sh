@@ -18,6 +18,9 @@ if "damaged_clip" in x:
     x = x[~x.damaged_clip.astype(bool)].drop(columns="damaged_clip")
 x.to_csv(sys.argv[2], index=False); print(f"{len(x)} strokes, {x.match.nunique()} of {n} matches")
 P
+if [[ -n ${REFIT_ALL:-} && ! -f $W/x.csv ]]; then     # the file's flights were fitted with other settings than the refits here
+  python3 scripts/eval/end_refit.py --file "$W/raw.csv" --tracks "$TR" --move-dir "$MV" --perception "$PC" --all --block 1 --out "$W/all.csv" --procs "$J"; mv "$W/all.csv" "$W/raw.csv"
+fi
 [[ -f $W/x.csv ]] || python3 scripts/eval/end_refit.py --file "$W/raw.csv" --tracks "$TR" --move-dir "$MV" --perception "$PC" --out "$W/x.csv" --procs "$J"
 python3 scripts/eval/cut_rule_check.py --file "$W/x.csv" --rounds 4 --procs "$J" | tee "$W/check.log"
 [[ $(grep -c ", 0 inputs change" "$W/check.log") == 4 ]] || { echo "inputs use what is not known yet"; exit 1; }
