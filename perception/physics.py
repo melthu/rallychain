@@ -7,6 +7,7 @@ from scipy.optimize import least_squares
 import camera
 G, VT = 9.81, 6.7
 MULTI = False
+FLOOR_W = 0.0   # >0: penalty (px per m) on flight points below the floor up to the last tracked frame
 DIR = False   # direction bound on the start velocity (see fit)   # multi-start fit (see fit)
 
 def simulate(p0, v0, n, dt):
@@ -35,7 +36,9 @@ def fit(cam, uv, vis, dt, p_hit, p_end=None, w_prior=30.0, w_end=10.0, fix_start
         P = simulate(x[:3], x[3:], n, dt); q = camera.project(cam, P)
         r = [((q - uv)[vis]).ravel(), w_prior * (x[:3] - p_hit)]
         if p_end is not None: r.append(w_end * (P[-1] - p_end))
+        if FLOOR_W: r.append(FLOOR_W * np.minimum(0.0, P[:last + 1, 2]))
         return np.concatenate(r)
+    last = int(np.nonzero(vis)[0].max()) if np.any(vis) else n - 1
     lo = np.r_[p_hit[:2] - 1.0, 0.05, -110, -110, -110]; hi = np.r_[p_hit[:2] + 1.0, 3.8, 110, 110, 110]
     if fix_start:   # shared contact with the previous flight: the start point is given, only the launch velocity is free
         lo[:3] = p_hit - 0.03; hi[:3] = p_hit + 0.03
