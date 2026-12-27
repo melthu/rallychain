@@ -41,12 +41,30 @@ def player(p):
     return out
 
 
+def mean(a, b):
+    if isinstance(a, dict):
+        return {k: mean(a[k], b[k]) for k in a if k in b}
+    if isinstance(a, list):
+        return [mean(x, y) for x, y in zip(a, b)]
+    if isinstance(a, bool):
+        return a or b
+    return (a + b) / 2
+
+
+def fill_blinks(track):
+    """A 3D body missing for one frame only is the mean of its neighbours, so that it does not blink."""
+    return [mean(track[i - 1], track[i + 1]) if p is None and 0 < i < len(track) - 1 and track[i - 1] and track[i + 1] else p
+            for i, p in enumerate(track)]
+
+
 def convert(J, title, clip):
     L = [s for s in J['shuttleset'] if s['shot'] != 'unknown' or s['landing']]   # unlabelled shots carry no usable time or landing
     m = match_shots(J['flights'], L)
     ss = lambda s: dict(frame=s['hit_frame'], type=s['shot'], hitter=s['player'], land=s['landing'])
     pose = {side: [fr['players'] and fr['players'][k] and player(fr['players'][k]) for fr in J['frames']]
             for k, side in enumerate(('near', 'far'))}
+    if J.get('pose_kind') == '3d':
+        pose = {side: fill_blinks(track) for side, track in pose.items()}
     return dict(match=J['match'], title=title, set=J['set'], rally=J['rally'], fps=J['fps'], n=J['n_frames'], clip=clip,
                 cam={k: J['camera'][k] for k in 'KRt'}, pose_kind=J.get('pose_kind', 'flat'), pose=pose,
                 track=[fr['shuttle_px'][:2] if fr['shuttle_px'][2] else None for fr in J['frames']],
