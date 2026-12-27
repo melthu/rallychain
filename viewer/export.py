@@ -41,24 +41,25 @@ def player(p):
     return out
 
 
-def mean(a, b):
+def blend(a, b, w):
     if isinstance(a, dict):
-        return {k: mean(a[k], b[k]) for k in a if k in b}
+        return {k: blend(a[k], b[k], w) for k in a if k in b}
     if isinstance(a, list):
-        return [mean(x, y) for x, y in zip(a, b)]
+        return [blend(x, y, w) for x, y in zip(a, b)]
     if isinstance(a, (bool, str)):
         return a if a == b else False
-    return (a + b) / 2
+    return a + (b - a) * w
 
 
-def fill_blinks(track):
-    """A 3D body missing for one frame only is the mean of its neighbours, so that it does not blink. Its racket is an estimate."""
-    out = list(track)
-    for i in range(1, len(track) - 1):
-        if track[i] is None and track[i - 1] and track[i + 1]:
-            out[i] = mean(track[i - 1], track[i + 1])
-            if 'r' in out[i]:
-                out[i]['r'].update(seen=False, source='filled')
+def fill_gaps(track, longest=3):
+    """A 3D body missing for a few frames moves evenly between its neighbours, so that it does not blink. Its racket is an estimate."""
+    out, seen = list(track), [i for i, p in enumerate(track) if p]
+    for a, b in zip(seen, seen[1:]):
+        if b - a - 1 <= longest:
+            for i in range(a + 1, b):
+                out[i] = blend(track[a], track[b], (i - a) / (b - a))
+                if 'r' in out[i]:
+                    out[i]['r'].update(seen=False, source='filled')
     return out
 
 
@@ -69,7 +70,7 @@ def convert(J, title, clip):
     pose = {side: [fr['players'] and fr['players'][k] and player(fr['players'][k]) for fr in J['frames']]
             for k, side in enumerate(('near', 'far'))}
     if J.get('pose_kind') == '3d':
-        pose = {side: fill_blinks(track) for side, track in pose.items()}
+        pose = {side: fill_gaps(track) for side, track in pose.items()}
     return dict(match=J['match'], title=title, set=J['set'], rally=J['rally'], fps=J['fps'], n=J['n_frames'], clip=clip,
                 cam={k: J['camera'][k] for k in 'KRt'}, pose_kind=J.get('pose_kind', 'flat'), pose=pose,
                 track=[fr['shuttle_px'][:2] if fr['shuttle_px'][2] else None for fr in J['frames']],
