@@ -11,7 +11,7 @@ index counts from the rally's first frame, which is clip frame 0): match, set, r
 flights[{hit_frame, side, hitter, type_pred, rms_px, P}], shuttleset[{hit_frame, shot, player, landing}],
 frames[{shuttle_px [u, v, visible], players [near, far] or null (camera cut), each {feet, kp: 17 COCO joints or null}}].
 Pose is stood upright from 2D joints ('flat'); a 3D pose model fills the same `kp` and sets "pose_kind": "3d".
-A player may also have racket {grip, head (middle of the strings), seen (false if not detected), normal (optional)} and
+A player may also have racket {grip, head (middle of the strings), seen (true only where a racket model found it on the video), pinned (turned to the shuttle), normal (optional)} and
 toes [left, right].
 
 The page also needs three.min.js and OrbitControls.js from three@0.128.0 beside it. Clips are broadcast footage: they stay
@@ -46,15 +46,20 @@ def mean(a, b):
         return {k: mean(a[k], b[k]) for k in a if k in b}
     if isinstance(a, list):
         return [mean(x, y) for x, y in zip(a, b)]
-    if isinstance(a, bool):
-        return a or b
+    if isinstance(a, (bool, str)):
+        return a if a == b else False
     return (a + b) / 2
 
 
 def fill_blinks(track):
-    """A 3D body missing for one frame only is the mean of its neighbours, so that it does not blink."""
-    return [mean(track[i - 1], track[i + 1]) if p is None and 0 < i < len(track) - 1 and track[i - 1] and track[i + 1] else p
-            for i, p in enumerate(track)]
+    """A 3D body missing for one frame only is the mean of its neighbours, so that it does not blink. Its racket is an estimate."""
+    out = list(track)
+    for i in range(1, len(track) - 1):
+        if track[i] is None and track[i - 1] and track[i + 1]:
+            out[i] = mean(track[i - 1], track[i + 1])
+            if 'r' in out[i]:
+                out[i]['r'].update(seen=False, source='filled')
+    return out
 
 
 def convert(J, title, clip):
