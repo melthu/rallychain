@@ -20,7 +20,7 @@ KEEP = ['set', 'rally', 'src_frame', 'frame', 'side', 'p', 'type', 'hitter', 'la
 def setup(over, ankle):
     strokes.CFG.update(over); framefeat.POSE_SCENE = strokes.CFG.get('pose_scene', False)
     framefeat.CLOCKFIX = strokes.CFG.get('clockfix', False); camera.FIT = strokes.CFG.get('camfit', False)
-    flight3d.ANKLE_PX = tuple(ankle) if ankle else None
+    if ankle: flight3d.ANKLE_PX = tuple(ankle)   # else keep the env default (RC_ANKLE_PX)
     assert not strokes.CFG.get('sameside'), 'sameside needs gold per fold; not supported here'
 
 _W = {}

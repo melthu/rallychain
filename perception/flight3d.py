@@ -5,7 +5,9 @@ when there is a next hit, ends at the receiver's hit point. Used as type/landing
 feats(match, F, S) -> DataFrame aligned with S (needs columns i, seg, side; sorted by seg, i)."""
 import os, pickle, numpy as np, pandas as pd
 import camera, physics, framefeat
-ANKLE_PX = None   # (near, far) share of box height to move the ankle pixel down (see rally3d.ANKLE_PX)
+# (near, far) share of box height to move the ankle pixel down (see rally3d.ANKLE_PX). Set it with env RC_ANKLE_PX='0.03,0.11' so worker
+# processes inherit it; it is part of the cache name, so fits with and without it never mix.
+ANKLE_PX = tuple(float(x) for x in os.environ['RC_ANKLE_PX'].split(',')) if os.environ.get('RC_ANKLE_PX') else None
 G, VT = physics.G, physics.VT
 NMAX = 90
 CAUSAL_START = os.environ.get('RC_F3CAUSAL', '0') == '1'   # hit-frame shuttle pixel: when not seen at the hit, take the last raw sighting up to 8 frames before (never later frames)
@@ -16,7 +18,7 @@ FIX = os.environ.get('RC_F3FIX', '1') == '1'; ZMIN, SIDE, NET_W = (0.2, 0.3, 100
 # the net or rests on the floor) on the track up to the first 10-frame gap, at most 2.5 s, and its landing is where that model comes to rest
 LAST = FIX and os.environ.get('RC_F3LAST', '1') == '1'
 EXTRA = ['f3_x0', 'f3_y0', 'f3_med_px_toland', 'f3_ends_net']   # stored in the cache for the export, not model features
-def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + ('_causal' if CAUSAL_START else '') + '.pkl'
+def cache_path(m, work): return f'{work}/{m}/flight3d_cache' + ('_camfit' if camera.FIT else '') + ('_fix' if FIX else '') + ('_last' if LAST else '') + ('_causal' if CAUSAL_START else '') + ('_ank%g_%g' % ANKLE_PX if ANKLE_PX else '') + '.pkl'
 COLS = ['f3_z0', 'f3_speed', 'f3_elev', 'f3_vdepth', 'f3_vlat', 'f3_apex', 'f3_endz', 'f3_end_dnet', 'f3_end_x', 'f3_land_dnet',
         'f3_land_x', 'f3_land_t', 'f3_dur', 'f3_rms', 'f3_nvis', 'f3_hit_dnet']
 
