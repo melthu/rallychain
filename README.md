@@ -24,10 +24,21 @@ The figures use the rally shown above. Its match was not in the training data fo
 
 The data is broadcast professional singles matches from ShuttleSet [1] and ShuttleSet22 [2]. Every score compares a prediction with ShuttleSet's labels, in matches the model was not trained on.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/evaluation-dark.svg">
-  <img src="docs/figures/evaluation-light.svg" alt="The 94 matches by date. The 14 newest are the test set, 8 more are only used to check for overfitting, and 72 are split into five folds. In each of five rounds the model trains on four folds and is scored on the fifth. Rally reconstruction is scored on 69 matches, because 3 have no usable video. Next shot and win probability are scored on 67, because 2 more have damaged video." width="100%">
-</picture>
+```
+94 matches
+├── 72 in five folds  train and score
+├──  8 canary         check overfitting
+└── 14 test           locked, newest
+
+Fold       1     2     3     4     5
+Round 1  SCORE train train train train
+Round 2  train SCORE train train train
+Round 3  train train SCORE train train
+Round 4  train train train SCORE train
+Round 5  train train train train SCORE
+```
+
+Rally reconstruction is scored on 69 of the 72 matches, because 3 have no usable video. Next shot and win probability are scored on 67, because 2 more have damaged video.
 
 ## Rally reconstruction
 

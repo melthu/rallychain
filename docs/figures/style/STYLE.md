@@ -1,6 +1,6 @@
 # Style of the README figures
 
-The rules that `rally_reconstruction.py`, `next_shot.py`, `win_probability.py` and `evaluation.py` follow. To draw a new figure in the same style:
+The rules that `rally_reconstruction.py`, `next_shot.py` and `win_probability.py` follow. To draw a new figure in the same style:
 
 1. Read the rules below and look at the figures in `docs/figures/`.
 2. Copy the closest script: `next_shot.py` for a model, `win_probability.py` for a model built on another one, `rally_reconstruction.py` for a pipeline of steps.
@@ -46,5 +46,4 @@ Layers, counts and percentages come from the code and from real runs, never from
 - Several small models side by side: each gets a picture of what it does, its name above and its answer next to it, and their lines join where the answers are combined. No stack of boxes that only hold words.
 - Output boxes end in the same rows: mark, name, a short gray note on what really happened, percent, gray bar. Two chances that add up to 100% share one bar in the two players' colors instead.
 - Charts: solid thin grid lines, the line in the player's color, the same numbered hits under it.
-- A figure about the data uses one plain cell per match or stroke, the same color for the same role in every panel, and a count next to it.
 - Real rally and real numbers. Sketched lines are dashed.
