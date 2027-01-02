@@ -21,6 +21,14 @@ REACH = (0.5, 1.5)   # adopted 2026-12-26; (r, z1): low contacts are reached in 
 ANKLE_PX = None   # (near, far): move the ankle pixel down by this share of the player's box height before mapping (pose keypoints sit above the sole, more on the small far player)
 FRONT_FOOT = True   # contact plane through the hitter's front ankle (closest to the net) instead of the feet midpoint
 WRIST = None   # callable(match, frame row i0, side) -> hitter's 3D wrist at the hit frame (or None); used with physics.CONTACT_W
+SERVE_Z = None   # m (e.g. 1.1): the rally's first flight is a serve, hit below 1.15 m (BWF fixed-height service). When the hitter-plane
+                 # point at the hit frame is higher than SERVE_Z + 0.3, the hit frame is late (the tracker picks the shuttle up only after it
+                 # leaves the racket): the start moves back 0..SERVE_BACK frames with the start prior at SERVE_Z; the smallest shift whose
+                 # fitted start is at most SERVE_Z + 0.1 m wins (none: no change), and the joint refit keeps that contact within SERVE_Z -0.5/+0.2 m. Off by default (README rally check 2027-01-02, not yet scored on the tuning matches).
+SERVE_BACK = 6
+TRAIL_LAST = False   # the rally's final hit has no usable flight after it (e.g. a hit called on a shuttle already on the floor): refit the
+                     # previous flight as the rally's last shot (fit_last: stops in the net or on the floor) and drop that hit when this
+                     # fits the track better than the mid-rally fit toward it. Off by default (same check as SERVE_Z).
 JOINT = True   # refit the rally jointly with shared contacts (physics.fit_joint)   # last flight: cut the track where the shuttle stops moving   # CHAIN: next flight starts at this flight's fitted end (shared contact point)
 
 def mb_contact(cam, J, J2, uv, feet_xy, hscale):
@@ -126,6 +134,19 @@ def build(match, S, rallies=None, pose_stride=1):
             if p_end is not None and not np.isfinite(p_end).all(): p_end = None
             if not np.isfinite(p_hit).all():   # no usable start point (e.g. no feet and no shuttle pixel at the hit): skip this flight
                 print('rally3d: skipped flight, start point not finite', match, s, r, k, p_hit, flush=True); prev_end = None; continue
+            zb = {}
+            if SERVE_Z is not None and k == 0 and i1 is not None and not chained and p_hit[2] > SERVE_Z + 0.3:
+                best_ = None; zb = dict(zlo=SERVE_Z - 0.5, zhi=SERVE_Z + 0.2)
+                for b_ in range(0, SERVE_BACK + 1):
+                    if i0 - b_ < seg_idx[0]: break
+                    ph = p_hit.copy(); ph[2] = SERVE_Z
+                    uvb = np.r_[np.zeros((b_, 2)), np.nan_to_num(uv)]; vb = np.r_[np.zeros(b_, bool), v]
+                    ftb = physics.fit(cam, uvb, vb, dt, ph, p_end, w_end=W_END)
+                    if os.environ.get('RC_DEBUG'): print('serve shift', b_, round(ftb['rms_px'], 2), np.round(ftb['p0'], 2), flush=True)
+                    if ftb['p0'][2] <= SERVE_Z + 0.1: best_ = (ftb['rms_px'], b_, ph, uvb, vb); break   # latest start consistent with a legal serve height
+                if best_ is not None:
+                    _, b_, p_hit, uv, v = best_; i0 = i0 - b_; hits[k] = i0
+                else: zb = {}
             if LAST_V2 and i1 is None:
                 ft = physics.fit_last(cam, uv, v, dt, p_hit)
                 if ft['S'][-1] < 2:   # track ends in the air: carry on by the same model until it is at rest (at most 2.5 s more)
@@ -141,10 +162,28 @@ def build(match, S, rallies=None, pose_stride=1):
             if i1 is None:  # last flight: stop where it reaches the floor
                 below = np.where(P[:, 2] <= 0)[0]
                 if len(below): P = P[:below[0] + 1]; P[-1, 2] = 0
-            segs.append(dict(side=sides[k], uv=uv.astype(float), vis=v, p_hit=p_hit, wp=HIGH_W if p_hit[2] > (HIGH_FOOT or 1.8) else 1.0, p_end=p_end, p0=ft['p0'], v0=ft['v0'], i0=int(i0), end=end, last=i1 is None, wrist=WRIST(match, int(i0), sides[k]) if WRIST is not None else None))
+            segs.append(dict(side=sides[k], uv=uv.astype(float), vis=v, p_hit=p_hit, wp=HIGH_W if p_hit[2] > (HIGH_FOOT or 1.8) else 1.0, p_end=p_end, p0=ft['p0'], v0=ft['v0'], i0=int(i0), end=end, last=i1 is None, wrist=WRIST(match, int(i0), sides[k]) if WRIST is not None else None, **zb))
             flights.append(dict(i0=int(i0), n=len(P), P=P.round(3).tolist(), rms_px=ft['rms_px'], speed0=ft['speed0'], side=sides[k]))
             checks.append(dict(match=match, set=s, rally=r, k=k, rms_px=ft['rms_px'], med_px=ft['med_px'], speed0=ft['speed0'],
                                z0=float(ft['p0'][2]), last=i1 is None, land_x=float(P[-1, 0]), land_y=float(P[-1, 1])))
+        if TRAIL_LAST and segs and not segs[-1]['last'] and segs[-1]['i0'] != hits[-1]:
+            sg = segs[-1]; i0 = sg['i0']; endl = min(seg_idx[-1], i0 + int(3 * fps))
+            uvl = np.c_[rx[i0:endl + 1], ry[i0:endl + 1]]; vl = rvis[i0:endl + 1].copy()
+            vl &= ~(np.r_[False, np.linalg.norm(np.diff(uvl, axis=0), axis=1) > 90] & vl & np.r_[False, vl[:-1]])
+            vi_ = np.where(vl)[0]; big = np.where(np.diff(vi_) > 10)[0]
+            cut = min(vi_[big[0]] + 1 if len(big) else len(uvl), int(2.5 * fps)); uvl, vl = uvl[:cut], vl[:cut]
+            if vl.sum() >= 3:
+                ft = physics.fit_last(cam, uvl, vl, dt, sg['p_hit'])
+                if ft['rms_px'] < flights[-1]['rms_px']:
+                    if ft['S'][-1] < 2:
+                        Pe, Se = physics.simulate_end(ft['p0'], ft['v0'], len(uvl) + int(2.5 * fps), dt); r_ = np.where(Se == 2)[0]; P = Pe[:r_[0] + 1] if len(r_) else Pe
+                    else: P = ft['P'][:int(np.where(ft['S'] == 2)[0][0]) + 1]
+                    below = np.where(P[:, 2] <= 0)[0]
+                    if len(below): P = P[:below[0] + 1]; P[-1, 2] = 0
+                    segs[-1] = dict(sg, uv=uvl.astype(float), vis=vl, p_end=None, p0=ft['p0'], v0=ft['v0'], end=endl, last=True)
+                    flights[-1] = dict(flights[-1], n=len(P), P=P.round(3).tolist(), rms_px=ft['rms_px'], speed0=ft['speed0'])
+                    checks[-1] = dict(checks[-1], rms_px=ft['rms_px'], med_px=ft['med_px'], speed0=ft['speed0'], z0=float(ft['p0'][2]), last=True, land_x=float(P[-1, 0]), land_y=float(P[-1, 1]))
+                    hits = [h for h in hits if h <= i0]
         if JOINT and len(segs) > 1:
             for a_, b_ in zip(segs[:-1], segs[1:]): a_['joins'] = a_['end'] == b_['i0']; a_['answered'] = a_['joins'] and a_['side'] != b_['side']
             js = segs

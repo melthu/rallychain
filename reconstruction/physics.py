@@ -115,8 +115,8 @@ def fit_joint(cam, segs, dt, w_prior=None, w_join=40.0):
                 if kk >= 0: J[off[kk]:off[kk + 1], j] = (block(X1, kk) - B[kk]) / dx
         return J
     jopt = dict(jac=jac) if FASTJAC else {}
-    lo = np.concatenate([np.r_[s['p_hit'][:2] - JOINT_BOX, JOINT_ZMIN, -110, -110, -110] for s in segs])
-    hi = np.concatenate([np.r_[s['p_hit'][:2] + JOINT_BOX, 3.8, 110, 110, 110] for s in segs])
+    lo = np.concatenate([np.r_[s['p_hit'][:2] - JOINT_BOX, s.get('zlo', JOINT_ZMIN), -110, -110, -110] for s in segs])   # zlo/zhi: a seg's own contact height bounds (serve)
+    hi = np.concatenate([np.r_[s['p_hit'][:2] + JOINT_BOX, s.get('zhi', 3.8), 110, 110, 110] for s in segs])
     if JOINT_SIDE:   # a contact stays on the hitter's side of the net
         for k, s in enumerate(segs):
             if s['p_hit'][1] > 6.7: lo[6 * k + 1] = max(lo[6 * k + 1], 6.7 + JOINT_SIDE)
