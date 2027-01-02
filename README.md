@@ -18,7 +18,7 @@ Melvin Thu
 2. **Next shot** takes the 3D rally up to time t and predicts the next shot and its direction.
 3. **Win probability** takes the same input and predicts who wins the rally.
 
-The figures use the rally shown above. Its match was not in the training data for the predictions shown. The rackets are illustrations, not tracked.
+The figures use the rally shown above. The predictions come from models that were not trained on this match. The rackets are illustrations, not tracked.
 
 ## Evaluation
 
@@ -79,11 +79,11 @@ The same task with ShuttleSet's labels as input, instead of video, gives a log l
   <img src="docs/figures/win_probability-light.svg" alt="The rally transformer of the next shot model reads the rally so far twice, once from each player's side. It is not retrained. Its tokens at time t go through its MLP, which gives 128 numbers per side. Three classifiers turn them into the chance that Chou wins the rally, and their average comes out: 59% before shot 9." width="100%">
 </picture>
 
-The model reuses the rally transformer from next shot and trains three small classifiers on its output. It is about level with our model that reads ShuttleSet's labels: log loss 0.689 against 0.688 on the same 67 matches, where a coin flip gives 0.693. The label model is still the main one, with an AUC of 0.555.
+The model reuses the rally transformer from next shot and trains three small classifiers on its output. On the same 67 matches, log loss is 0.689, against 0.688 for a model that reads ShuttleSet's labels instead of video and 0.693 for a coin flip.
 
 ## Limitations
 
-- A single camera gives no direct depth. It comes from the flight fit, so some shuttle paths are off, mostly in distance from the camera.
+- Depth is estimated from a single camera, so shuttle positions are least accurate along the camera's line of sight.
 - Poses are 2D, placed upright at each player's feet. 3D bodies [7] and rackets [8] are being tested.
 - Win probability is close to chance until the last two strokes of a rally.
 - Rally start and end times come from ShuttleSet, and the prediction time is set using the known hit time.
