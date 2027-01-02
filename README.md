@@ -88,18 +88,20 @@ The model reuses the rally transformer from next shot and trains three small cla
 ## Code
 
 ```
-rallychain/        data loading, splits, call names, metrics
-  eval/            scoring of every model
-  nn/              next shot networks on ShuttleSet's labels
-  sim/             rally simulator
-  tailor/          next shot adapted to one player
-scripts/           training and scoring runs
-analysis/          playstyle study
-video/             first video prototype
-review/            page for checking labels by hand
-splits/            folds and held-out matches
-results/           score of every run
-docs/figures/      figures, and the scripts that draw them in style/
+rallychain/
+├── rallychain/       data loading, splits, call names, metrics
+│   ├── eval/         scoring of every model
+│   ├── nn/           next shot networks on ShuttleSet's labels
+│   ├── sim/          rally simulator
+│   └── tailor/       next shot adapted to one player
+├── scripts/          training and scoring runs
+├── analysis/         playstyle study
+├── video/            first video prototype
+├── review/           page for checking labels by hand
+├── splits/           folds and held-out matches
+├── results/          score of every run
+└── docs/figures/     figures
+    └── style/        scripts that draw them
 ```
 
 Not on main yet: [rally reconstruction](https://github.com/melthu/rallychain/tree/claude/rally-reconstruction/reconstruction), [next shot from the 3D rally](https://github.com/melthu/rallychain/pull/29), [win probability from the 3D rally](https://github.com/melthu/rallychain/pull/33) and the [3D rally viewer](https://github.com/melthu/rallychain/pull/30).
