@@ -25,7 +25,7 @@ Poses are still 2D, placed upright at each player's feet. 3D bodies and rackets 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/next_shot-dark.svg">
-  <img src="docs/figures/next_shot-light.svg" alt="The 3D rally so far goes into boosted trees, a flight transformer and a rally transformer. Their chances are mixed, adjusted by what each player did earlier in the match, and a chance for each call comes out." width="100%">
+  <img src="docs/figures/next_shot-light.svg" alt="The 3D rally so far goes into three models: boosted trees, a flight transformer and a rally transformer with track attention, frame attention and feed-forward layers. Their chances are mixed, adjusted by what each player has played more or less than expected in earlier rallies of the match, and a chance for every next shot comes out: straight clear 35%, straight drop 25%, cross drop 15%, cross clear 9%." width="100%">
 </picture>
 
 The model predicts a call, meaning a shot and a direction (for example, cross smash). There are 15 shots and 3 directions. Three models are combined:
@@ -36,7 +36,7 @@ The model predicts a call, meaning a shot and a direction (for example, cross sm
 
 After each rally, the prediction is adjusted for what each player has hit so far in the match.
 
-*Example in both figures: Momota v Axelsen, Malaysia Masters 2020 final, which was not in the training data for this prediction. The rackets are illustrations, not tracked.*
+*Example in both figures: Momota v Chou Tien-chen, Fuzhou China Open 2019 final, which was not in the training data for this prediction. The rackets are illustrations, not tracked.*
 
 ## Results
 
