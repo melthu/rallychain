@@ -134,15 +134,19 @@ f.note(X + 269, y0 + 517, ("positional", "encoding"), "end")
 f.transformer(X + 319, y0 + 10, 222, 2, ("red", "blue"))
 f.arrow(X + 306, X + 333, y0 + 520)
 cx = X + 634                                                       # the read-out: RallyNet.read, then a head each
-f.text(cx, y0 + 92, "Last tokens", bold=True)
-f.note(cx, y0 + 110, "at time t")
-f.arrow(X + 545, cx - 19, y0 + 152)
-f.tokens(cx - 13.5, y0 + 122, ("red", "blue", "yellow"), 1, 27, 18, (30, 21))
-f.down(cx, y0 + 186, y0 + 206)
-f.box(X + 566, y0 + 209, 136, 50, "MLP", "128 numbers", "learned")
-for y, name, sub in ((y0 + 312, "Shot head", "18 types"), (y0 + 456, "Direction head", "given the shot")):
+f.text(cx, y0 + 62, "Last tokens", bold=True)
+f.note(cx, y0 + 80, "at time t")
+f.arrow(X + 545, cx - 19, y0 + 122)
+f.tokens(cx - 13.5, y0 + 92, ("red", "blue", "yellow"), 1, 27, 18, (30, 21))
+f.down(cx, y0 + 156, y0 + 173)
+f.box(cx - 30, y0 + 176, 60, 34, kind="learned")
+f.text(cx, y0 + 199, "MLP")
+f.down(cx, y0 + 212, y0 + 229)
+f.tokens(cx - 51, y0 + 233, ("gray",) * 4, 7, 12, 12, (15, 15))
+f.note(cx, y0 + 310, "128 numbers")
+for y, name, sub in ((y0 + 346, "Shot head", "18 types"), (y0 + 482, "Direction head", "given the shot")):
     f.head(cx + 9, y, name, sub)
-    f.bend([(X + 573, y0 + 259), (X + 573, y + 48), (cx - 31, y + 48)])
+    f.bend([(cx - 55, y0 + 262), (X + 569, y0 + 262), (X + 569, y + 48), (cx - 31, y + 48)], r=6)
 
 # --- combine
 X2 = X + W + 44

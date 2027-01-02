@@ -29,6 +29,7 @@ Layers, counts and percentages come from the code and from real runs, never from
 
 ## Models
 - Every transformer gets the same open block, read bottom to top, with its number of layers at the top right.
+- A box holds the step, never its result: the numbers that come out are drawn after an arrow.
 - Input name, its own MLP, its token, then the tokens over time, then the block, then named heads.
 - Tokens are plain cells. Things in the same moment are stacked, things in order run left to right. Two colors touching = one token holding both.
 - Every next shot model ends in Shot and Direction. A figure for a model built on another one starts where the other figure stops: the borrowed network is one box with its tokens, "from next shot, not retrained", and every part it reuses is drawn and named the same in both.
