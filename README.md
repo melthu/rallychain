@@ -21,7 +21,7 @@ Melvin Thu
 2. **Next shot** takes the 3D rally up to time t and predicts the next shot and its direction.
 3. **Win probability** takes the same input and predicts who wins the rally.
 
-The data is elite singles from [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects). Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out for a final test.
+The data is broadcast professional singles matches from [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects). Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out for a final test.
 
 The figures use the rally shown above. Its match was not in the training data for the predictions shown. The rackets are illustrations, not tracked.
 
