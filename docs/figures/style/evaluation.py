@@ -4,7 +4,7 @@ import os
 import sys
 from collections import Counter
 
-from kit import GAP, TEXT, TITLE, WIDTH, Fig
+from kit import GAP, TITLE, WIDTH, Fig
 
 SPLITS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "splits")
 read = lambda name: list(csv.DictReader(open(os.path.join(SPLITS, name + ".csv"))))
@@ -16,57 +16,70 @@ FOLDS = [n for _, n in sorted(Counter(m["fold_a"] for m in read("folds")).items(
 assert sum(FOLDS) == COUNT["folds"] and ROLE[-COUNT["test"]:] == ["test"] * COUNT["test"]      # the test matches are the newest
 RECONSTRUCTED, PREDICTED = 69, 67             # matches in the stroke file, and without the two flagged damaged_clip (scripts/eval/retrain_call.sh, PR 29)
 
-HIGH = 450
+TOP, HIGH, END = 8, 470, 422                 # the middle panel, and the input and output cards
+MID, OUT = TOP + HIGH / 2, TOP + (HIGH - END) / 2
 f = Fig("evaluation", f"{len(MATCHES)} matches are split whole. The {COUNT['test']} newest are the test set, {COUNT['canary']} are canary matches, and {COUNT['folds']} are in five folds. In each of five rounds the models train on four folds and are scored on the fifth, so every match is scored once. Rally reconstruction is scored on {RECONSTRUCTED} of them, next shot and win probability on {PREDICTED}.", HIGH + 16)
-TOP = 8
+FILL = {"folds": "floorfade", "train": "floorfade", "score": "floor", "test": "gray", "left out": "data"}
 
 
-def cell(x, y, role, w=22, h=22):
+def match(x, y, role, size=22):
+    """One cell is one match, in every panel."""
     if role == "canary":
-        f.rect(x + .8, y + .8, w - 1.6, h - 1.6, "plain", "inputedge", 1.6, 3)
+        f.rect(x + .8, y + .8, size - 1.6, size - 1.6, "plain", "inputedge", 1.6, 3)
     else:
-        f.rect(x, y, w, h, {"folds": "floorfade", "test": "gray", "scored": "floor", "train": "floorfade"}[role], radius=3)
+        f.rect(x, y, size, size, FILL[role], radius=3 if size > 15 else 2)
 
 
-# --- all matches, oldest first
+def title(x, w, name, note):
+    f.text(x + w / 2, OUT + 33, name, TITLE, bold=True)
+    f.text(x + w / 2, OUT + 56, note, color="gray")
+
+
+# --- input: all matches, oldest first
 W = 372
-f.panel(8, TOP, W, HIGH, "input", f"{len(MATCHES)} matches", "oldest to newest, never split")
+f.panel(8, OUT, W, END, "input")
+title(8, W, f"{len(MATCHES)} matches", "oldest to newest")
 for i, role in enumerate(ROLE):
-    cell(28 + i % 12 * 28, TOP + 84 + i // 12 * 28, role)
+    match(29 + i % 12 * 28, OUT + 78 + i // 12 * 28, role)
 for i, (role, name, note) in enumerate((("folds", f"{COUNT['folds']} in five folds", "training and scores"), ("canary", f"{COUNT['canary']} canary", "to check overfitting"), ("test", f"{COUNT['test']} test", "locked for the final test"))):
-    y = TOP + 348 + i * 34
-    cell(28, y - 16, role)
-    f.text(60, y, name, anchor="start", bold=True)
-    f.note(204, y, note, "start")
+    y = OUT + 334 + i * 32
+    match(29, y - 16, role)
+    f.text(61, y, name, anchor="start")
+    f.note(200, y, note, "start")
 
 # --- five rounds
-X = 8 + W + GAP + 12
-W2, LEFT, UNIT = 640, 96, 6.9
+X, W2, LEFT, PITCH = 8 + W + GAP + 12, 660, 110, 110
 f.panel(X, TOP, W2, HIGH, "green", "Cross-validation", "train on four folds, score the fifth")
-start, at = [], X + LEFT
-for n in FOLDS:
-    start.append(at)
-    at += n * UNIT + 8
 for k, n in enumerate(FOLDS):
-    f.text(start[k] + n * UNIT / 2, TOP + 104, f"Fold {k + 1}", bold=True)
-    f.note(start[k] + n * UNIT / 2, TOP + 124, f"{n} matches")
-ROWS = [TOP + 142 + i * 48 for i in range(len(FOLDS))]
-for r, y in enumerate(ROWS):
-    f.text(X + 18, y + 21, f"Round {r + 1}", anchor="start")
-    for k, n in enumerate(FOLDS):
-        f.rect(start[k], y, n * UNIT, 30, "floor" if k == r else "floorfade", radius=4)
-        f.text(start[k] + n * UNIT / 2, y + 21, "score" if k == r else "train", 16, bold=k == r, color="white" if k == r else "black")
-f.note(X + 18, TOP + HIGH - 22, "every round trains the models again", "start")
+    x = X + LEFT + k * PITCH
+    f.text(x + 47, TOP + 104, f"Fold {k + 1}", bold=True)
+    for r in range(len(FOLDS)):
+        y = TOP + 122 + r * 58
+        if k == 0:
+            f.text(X + 18, y + 22, f"Round {r + 1}", anchor="start", bold=True)
+        for i in range(n):
+            match(x + i % 8 * 12, y + i // 8 * 12 + 4, "score" if k == r else "train", 10)
+        if k == r:
+            f.rect(x - 6, y - 3, 106, 36, "none", "ink", 2, 3)
+for x, role, note in ((X + 18, "train", "four folds"), (X + 240, "score", "one fold, compared with ShuttleSet's labels")):
+    y = TOP + HIGH - 30
+    match(x, y - 16, role)
+    f.text(x + 32, y, role.capitalize(), anchor="start")
+    f.note(x + 87, y, note, "start")
 
-# --- scores
+# --- output: the matches that count in each score
 X3 = X + W2 + GAP + 12
 W3 = WIDTH - 8 - X3
-f.arrow(8 + W + 2, X - 3, TOP + HIGH / 2)
-f.arrow(X + W2 + 2, X3 - 3, TOP + HIGH / 2)
-f.panel(X3, TOP, W3, HIGH, "card", "Scores", "each match scored in one round")
-for i, (name, n, note) in enumerate((("Rally reconstruction", RECONSTRUCTED, f"{COUNT['folds'] - RECONSTRUCTED} without usable video"), ("Next shot", PREDICTED, f"{RECONSTRUCTED - PREDICTED} more with damaged video"), ("Win probability", PREDICTED, "same matches"))):
-    y = TOP + 130 + i * 100
-    f.text(X3 + 18, y, name, anchor="start", bold=True)
-    f.text(X3 + 18, y + 26, f"{n} matches", anchor="start")
-    f.note(X3 + 18, y + 48, note, "start")
+f.arrow(8 + W + 2, X - 3, MID)
+f.arrow(X + W2 + 2, X3 - 3, MID)
+f.panel(X3, OUT, W3, END, "card")
+title(X3, W3, "Scores", "matches scored")
+STEP = (W3 - 36 + 3) / 24
+for i, (name, n, note) in enumerate((("Rally reconstruction", RECONSTRUCTED, f"{COUNT['folds'] - RECONSTRUCTED} without usable video"), ("Next shot", PREDICTED, f"{RECONSTRUCTED - PREDICTED} more with damaged video"), ("Win probability", PREDICTED, "same matches as next shot"))):
+    y = OUT + 104 + i * 108
+    f.text(X3 + 18, y, name, anchor="start")
+    f.text(X3 + W3 - 18, y, str(n), anchor="end", bold=True)
+    for k in range(COUNT["folds"]):
+        match(X3 + 18 + k % 24 * STEP, y + 12 + k // 24 * STEP, "score" if k < n else "left out", STEP - 3)
+    f.note(X3 + 18, y + 12 + 3 * STEP + 16, note, "start")
 f.save(sys.argv[1] if len(sys.argv) > 1 else ".")
