@@ -46,34 +46,34 @@ f.panel(X2, TOP, W2, HIGH, "green", "Classifiers", "Chou's chance, averaged")
 LEFT, JOIN, BUS = X2 + 18, X2 + W2 - 22, X + W + 20
 for m, name, colors in SIDES:
     f.line([(X + W + 2, m), (BUS, m)], width=1.7)
-for i, (name, note, p) in enumerate((("Logistic regression", "Chou wins or loses", WIN["logistic"]), ("4-class logistic", "and when the rally ends", WIN["logistic4"]), ("Boosted trees", "same 4 classes", WIN["trees4"]))):
+for i, (name, note, p) in enumerate((("Logistic regression", "who wins the rally", WIN["logistic"]), ("4-class logistic", "and when it ends", WIN["logistic4"]), ("Boosted trees", "same 4 classes", WIN["trees4"]))):
     m = MID + (i - 1) * 147
     if i != 1:
         f.bend([(BUS, MID), (BUS, m), (X2 - 3, m)])
     else:
         f.arrow(BUS, X2 - 3, m)
     f.text(LEFT, m - 51, name, anchor="start", bold=True)
-    f.rect(LEFT, m - 41, 192, 82, "plain", "boxedge", 1.5, 6)
+    f.rect(LEFT, m - 41, 224, 82, "plain", "boxedge", 1.5, 6)
     if i == 0:
-        f.line([(LEFT + 14, m), (LEFT + 178, m)], "edge", 1.2)
-        f.line([(LEFT + 14 + 164 * u, m + 28 - 56 / (1 + math.exp(-11 * (u - .5)))) for u in [k / 40 for k in range(41)]], width=2.4)
+        f.line([(LEFT + 14, m), (LEFT + 210, m)], "edge", 1.2)
+        f.line([(LEFT + 14 + 196 * u, m + 28 - 56 / (1 + math.exp(-11 * (u - .5)))) for u in [k / 40 for k in range(41)]], width=2.4)
     if i == 1:
         for k, word in enumerate((f"on shot {NEXT + 1}", "later")):
-            f.note(LEFT + 51 + k * 90, m - 22, word)
-            for row, (outcome, color) in enumerate((("Chou wins", "blue"), ("Chou loses", "red"))):
-                f.rect(LEFT + 7 + k * 90, m - 14 + row * 26, 88, 24, color, radius=3)
-                f.text(LEFT + 51 + k * 90, m + 3.5 + row * 26, outcome, NOTE, color="white")
+            f.note(LEFT + 59 + k * 106, m - 22, word)
+            for row, (outcome, color) in enumerate((("Chou wins", "blue"), ("Momota wins", "red"))):
+                f.rect(LEFT + 7 + k * 106, m - 14 + row * 26, 104, 24, color, radius=3)
+                f.text(LEFT + 59 + k * 106, m + 3.5 + row * 26, outcome, NOTE, color="white")
     if i == 2:
         for dx, leaf in ((-60, 2), (8, 0)):
-            f.tree(LEFT + 96 + dx, m - 17, 14, leaf)
+            f.tree(LEFT + 112 + dx, m - 17, 14, leaf)
         for dx, mark in ((-26, "+"), (42, "+"), (67, "…")):
-            f.text(LEFT + 96 + dx, m + 6, mark, TITLE, bold=True)
-    f.arrow(LEFT + 197, LEFT + 222, m)
-    f.text(LEFT + 246, m + 6, percent(p[NEXT]), bold=True)
+            f.text(LEFT + 112 + dx, m + 6, mark, TITLE, bold=True)
+    f.arrow(LEFT + 227, LEFT + 248, m)
+    f.text(LEFT + 270, m + 6, percent(p[NEXT]), bold=True)
     f.note(LEFT, m + 60, note, "start")
     if i != 1:
-        f.bend([(LEFT + 268, m), (JOIN, m), (JOIN, MID), (JOIN + 22, MID)], head=False)
-f.line([(LEFT + 268, MID), (JOIN + 22, MID)], width=1.7)
+        f.bend([(LEFT + 290, m), (JOIN, m), (JOIN, MID), (JOIN + 22, MID)], head=False)
+f.line([(LEFT + 290, MID), (JOIN + 22, MID)], width=1.7)
 
 # --- output
 X3 = X2 + W2 + 30
