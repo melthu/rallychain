@@ -75,6 +75,7 @@ These use ShuttleSet's labels as input.
 | Location | Contents |
 |---|---|
 | `rallychain/`, `scripts/` | Data loading, scoring, and the models that use ShuttleSet's labels |
+| `docs/figures/style/` | Scripts for the two figures above, and the style rules for new ones |
 | `splits/`, `results/` | Train and test splits, and scores of every run |
 | Branch [`claude/rally-reconstruction`](https://github.com/melthu/rallychain/tree/claude/rally-reconstruction), folder `reconstruction/` | Rally reconstruction |
 | [PR 29](https://github.com/melthu/rallychain/pull/29) | Next shot from the 3D rally |
