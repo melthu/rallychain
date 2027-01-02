@@ -13,8 +13,8 @@ RallyChain reconstructs badminton rallies in 3D from broadcast video and predict
 ## Rally reconstruction: video to 3D rally
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/perception-dark.svg">
-  <img src="docs/figures/perception-light.svg" alt="Broadcast video goes in. Each frame is read for the court, the players and the shuttle, with 3D bodies and rackets in testing. Boosted trees find the hits, each flight is fitted with gravity and drag, and a 3D rally comes out." width="100%">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/rally_reconstruction-dark.svg">
+  <img src="docs/figures/rally_reconstruction-light.svg" alt="Broadcast video goes in. Each frame is read for the court, the players and the shuttle, with 3D bodies and rackets in testing. Boosted trees find the hits, each flight is fitted with gravity and drag, and a 3D rally comes out." width="100%">
 </picture>
 
 The court lines are used to calibrate the camera. Boosted trees detect each hit and which player made it. The shuttle's path between two hits is fitted with gravity and air drag to match the tracked shuttle. Because a single camera gives no depth, each flight also has to start near the hitter, at the point where the previous one ended.
@@ -76,7 +76,7 @@ These use ShuttleSet's labels as input.
 |---|---|
 | `rallychain/`, `scripts/` | Data loading, scoring, and the models that use ShuttleSet's labels |
 | `splits/`, `results/` | Train and test splits, and scores of every run |
-| Branch [`claude/perception-hillclimb`](https://github.com/melthu/rallychain/tree/claude/perception-hillclimb) | Rally reconstruction |
+| Branch [`claude/rally-reconstruction`](https://github.com/melthu/rallychain/tree/claude/rally-reconstruction), folder `reconstruction/` | Rally reconstruction |
 | [PR 29](https://github.com/melthu/rallychain/pull/29) | Next shot from the 3D rally |
 | [PR 30](https://github.com/melthu/rallychain/pull/30) | Interactive 3D rally viewer |
 
