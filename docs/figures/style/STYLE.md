@@ -29,6 +29,7 @@ Layers, counts and percentages come from the code and from real runs, never from
 
 ## Models
 - Every transformer gets the same open block, read bottom to top, with its number of layers at the top right.
+- A cell in a player's color says what that player does ("Momota wins" in red, never "Chou loses").
 - A vector that comes out of a network is a small gray heatmap of its real values, one cell per number (`numbers()` in the kit). Never in a player's color: it mixes both players and the shuttle.
 - How far apart the tokens are goes after the time arrow ("every 0.1 s"), not in the subtitle.
 - A box holds the step, never its result: the numbers that come out are drawn after an arrow.
