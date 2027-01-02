@@ -3,7 +3,7 @@
 The rules that `rally_reconstruction.py`, `next_shot.py` and `win_probability.py` follow. To draw a new figure in the same style:
 
 1. Read the rules below and look at the figures in `docs/figures/`.
-2. Copy the closest script: `next_shot.py` for a model, `win_probability.py` for a model built on another one (its figure is not in the README), `rally_reconstruction.py` for a pipeline of steps.
+2. Copy the closest script: `next_shot.py` for a model, `win_probability.py` for a model built on another one, `rally_reconstruction.py` for a pipeline of steps.
 3. Draw with `kit.py` (panels, boxes, arrows, tokens, transformer blocks, colors) and `court.py` (the court, players, rackets and flights from `rally.json`). If something is missing, add it to the kit so that every figure can use it.
 4. Run `python docs/figures/style/next_shot.py docs/figures`. It writes a light and a dark SVG. Needs only numpy.
 5. Look at both at full width and at about 840 px, the width on GitHub. Check them against every rule here and against the other figures.

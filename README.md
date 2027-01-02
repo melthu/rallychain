@@ -2,26 +2,46 @@
 
 # RallyChain
 
-**Predicting the next shot in badminton from match video**
+**Rally reconstruction and analysis for badminton from match video**
 
 Melvin Thu
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/rally-dark.gif">
+  <img src="docs/figures/rally-light.gif" alt="Looping 3D view of seven shots of a badminton rally. Two players move on the court, and each shuttle path is drawn in yellow with the shot's name." width="800">
+</picture>
+
+*Shots 2 to 8 of a rally reconstructed from broadcast video. Chou Tien-chen (blue) v Momota (red), Fuzhou China Open 2019 final.*
+
 </div>
 
-RallyChain reconstructs badminton rallies in 3D from broadcast video and predicts the next shot and its direction. The data is elite singles, with stroke labels from [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects).
+## Overview
 
-## Rally reconstruction: video to 3D rally
+1. **Rally reconstruction** turns match video into a 3D rally: the shuttle's path, the players' poses, and who made each hit and when.
+2. **Next shot** takes the 3D rally up to time t and predicts the next shot and its direction.
+3. **Win probability** takes the same input and predicts who wins the rally.
+
+The data is elite singles from [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects). Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out for a final test.
+
+The figures use the rally shown above. Its match was not in the training data for the predictions shown. The rackets are illustrations, not tracked.
+
+## Rally reconstruction
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/rally_reconstruction-dark.svg">
   <img src="docs/figures/rally_reconstruction-light.svg" alt="Broadcast video goes in. Each frame is read for the court, the players and the shuttle, with 3D bodies and rackets in testing. Boosted trees find the hits, each flight is fitted with gravity and drag, and a 3D rally comes out." width="100%">
 </picture>
 
-The court lines are used to calibrate the camera. Boosted trees detect each hit and which player made it. The shuttle's path between two hits is fitted with gravity and air drag to match the tracked shuttle. Because a single camera gives no depth, each flight also has to start near the hitter, at the point where the previous one ended.
+The court lines are used to calibrate the camera. Boosted trees detect each hit and which player made it. The shuttle's path between two hits is fitted with gravity and air drag to match the tracked shuttle. Each flight also has to start near the hitter, at the point where the previous one ended.
 
-Poses are still 2D, placed upright at each player's feet. 3D bodies and rackets are being tested.
+| Rally reconstruction (69 matches) | Score |
+|---|---:|
+| Hit F1 (within 3 frames) | 0.94 |
+| Hitter accuracy | 99% |
+| Shot type accuracy (18 types) | 78% |
+| Median landing error | 0.51 m |
 
-## Next shot: 3D rally to next call
+## Next shot
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/next_shot-dark.svg">
@@ -36,12 +56,6 @@ The model predicts a call, meaning a shot and a direction (for example, cross sm
 
 After each rally, the prediction is adjusted for what each player has hit so far in the match.
 
-*Example in both figures: Momota v Chou Tien-chen, Fuzhou China Open 2019 final, which was not in the training data for this prediction. The rackets are illustrations, not tracked.*
-
-## Results
-
-Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out for a final test.
-
 | Next call (52,927 strokes, 67 matches) | Log loss ↓ | Top-1 | Top-3 |
 |---|---:|---:|---:|
 | Baseline: how often each call follows the last shot | 2.189 | 27.1% | 58.5% |
@@ -50,35 +64,33 @@ Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. 
 
 The same task with ShuttleSet's labels as input, instead of video, gives a log loss of 1.919 at the hit.
 
-| Rally reconstruction (69 matches) | Score |
-|---|---:|
-| Hit F1 (within 3 frames) | 0.94 |
-| Hitter accuracy | 99% |
-| Shot type accuracy (18 types) | 78% |
-| Median landing error | 0.51 m |
+## Win probability
 
-Limitations: rally start and end times are taken from ShuttleSet, the prediction time is set using the known hit time, and the pipeline does not run live.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/figures/win_probability-dark.svg">
+  <img src="docs/figures/win_probability-light.svg" alt="The rally transformer of the next shot model reads the rally so far twice, once from each player's side. It is not retrained. Its tokens at time t go through its MLP, which gives 128 numbers per side. Three classifiers turn them into the chance that Chou wins the rally, and their average comes out: 59% before shot 9." width="100%">
+</picture>
 
-## Other models
+The model reuses the rally transformer from next shot and trains three small classifiers on its output. It is about level with our model that reads ShuttleSet's labels: log loss 0.689 against 0.688 on the same 67 matches, where a coin flip gives 0.693. The label model is still the main one, with an AUC of 0.555.
 
-These use ShuttleSet's labels as input.
+## Limitations
 
-| Model | Result |
-|---|---|
-| Win probability | AUC 0.555. Only the last two strokes of a rally are much better than chance |
-| Best shot | Estimated gain of 2.3 points in win probability, not confirmed |
-| Rally simulator | Matches real rally length and shot mix. A classifier separates real from simulated with AUC 0.65 |
-| Playstyle | Finds the same player in the top 5 of 28 in 57% of cases (chance is 18%) |
+- A single camera gives no direct depth. It comes from the flight fit, so some shuttle paths are off, mostly in distance from the camera.
+- Poses are 2D, placed upright at each player's feet. 3D bodies and rackets are being tested.
+- Win probability is close to chance until the last two strokes of a rally.
+- Rally start and end times come from ShuttleSet, and the prediction time is set using the known hit time.
+- The pipeline does not run live.
 
 ## Code
 
 | Location | Contents |
 |---|---|
-| `rallychain/`, `scripts/` | Data loading, scoring, and the models that use ShuttleSet's labels |
+| `rallychain/`, `scripts/` | Data loading, scoring, and the models that use ShuttleSet's labels (next shot, win probability, best shot, rally simulator, playstyle) |
 | `docs/figures/style/` | Scripts that draw the figures, and the style rules for new ones |
 | `splits/`, `results/` | Train and test splits, and scores of every run |
 | Branch [`claude/rally-reconstruction`](https://github.com/melthu/rallychain/tree/claude/rally-reconstruction), folder `reconstruction/` | Rally reconstruction |
 | [PR 29](https://github.com/melthu/rallychain/pull/29) | Next shot from the 3D rally |
+| [PR 33](https://github.com/melthu/rallychain/pull/33) | Win probability from the 3D rally |
 | [PR 30](https://github.com/melthu/rallychain/pull/30) | Interactive 3D rally viewer |
 
 ```bash
