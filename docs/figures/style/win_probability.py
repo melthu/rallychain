@@ -37,8 +37,8 @@ for m, name, colors in SIDES:
     f.tokens(X + 28, m - 30, colors, 1, 36, 18, (30, 21))
     f.arrow(X + 72, X + 101, m)
     f.arrow(X + 167, X + 192, m)
-    f.tokens(X + 198, m - 29, ("gray",) * 4, 7, 12, 12, (15, 15))
-    f.note(X + 249, m + 50, "128 numbers")
+    f.numbers(X + 198, m - 32, c.RALLY["state"][name + " at shot 9"])
+    f.note(X + 250, m + 52, "128 numbers")
 
 # --- three classifiers: a picture of each, its answer, and the average where the lines join
 X2, W2 = X + W + 44, 352
