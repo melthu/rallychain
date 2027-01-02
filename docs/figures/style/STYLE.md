@@ -1,6 +1,6 @@
 # Style of the README figures
 
-The rules that `rally_reconstruction.py`, `next_shot.py` and `win_probability.py` follow. To draw a new figure in the same style:
+The rules that `rally_reconstruction.py`, `next_shot.py`, `win_probability.py` and `evaluation.py` follow. To draw a new figure in the same style:
 
 1. Read the rules below and look at the figures in `docs/figures/`.
 2. Copy the closest script: `next_shot.py` for a model, `win_probability.py` for a model built on another one, `rally_reconstruction.py` for a pipeline of steps.
