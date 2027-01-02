@@ -78,19 +78,6 @@ for y, name, sub, leaves in ((m - 38, "Shot", "18 types", (2, 0, 1)), (m + 46, "
 PLAYER = "2D pose, position"                                          # what every player token holds
 
 
-def embed(y, name, sub, color, into, planned=False):
-    """One kind of input through its own MLP into a token, then down to the sequence that starts at height into."""
-    f.text(X + 140, y, name, anchor="end", bold=not planned, color="gray" if planned else "ink")
-    f.note(X + 140, y + 18, sub, "end")
-    if planned:
-        return f.rect(X + 206, y - 11, 24, 32, "none", "gray", 1.2, 3, "3 3")
-    f.box(X + 145, y - 12, 44, 34, kind="learned")
-    f.text(X + 167, y + 11, "MLP")
-    f.arrow(X + 190, X + 204, y + 5)
-    f.rect(X + 206, y - 11, 24, 32, color, radius=3)
-    f.bend([(X + 232, y + 5), (X + 241, y + 5), (X + 241, into - 8)], head=False, r=6)
-
-
 y0, _, m = ROWS[1]
 y = y0 + 266                                                       # the sequence, left to right
 for at, name in ((110, "Hitter"), (154, "Opponent")):
@@ -101,7 +88,7 @@ f.text(X + 167, y0 + 139, "MLP")
 f.arrow(X + 190, X + 204, y0 + 133)
 f.pair(X + 206, y0 + 101, 24, 32)
 f.bend([(X + 232, y0 + 133), (X + 241, y0 + 133), (X + 241, y - 8)], head=False, r=6)
-embed(y0 + 206, "Shuttle", "whole flight", "yellow", y)
+f.embed(X, y0 + 206, "Shuttle", "whole flight", "yellow", y)
 f.down(X + 241, y - 12, y - 3)
 f.turns(X + 18, y, 6, 17, 42, 42.4)
 f.text(X + 257, y + 27, "?", bold=True)
@@ -134,10 +121,10 @@ for side, name, lines in ((-66, "Shot", "18 types"), (25, "Direction", "given th
 
 y0, _, m = ROWS[2]
 y = y0 + 370                                                       # the grid: one column per moment
-embed(y0 + 122, "Hitter", PLAYER, "red", y)
-embed(y0 + 182, "Opponent", PLAYER, "blue", y)
-embed(y0 + 242, "Shuttle", "position, velocity", "yellow", y)
-embed(y0 + 302, "Racket", "planned", None, y, planned=True)
+f.embed(X, y0 + 122, "Hitter", PLAYER, "red", y)
+f.embed(X, y0 + 182, "Opponent", PLAYER, "blue", y)
+f.embed(X, y0 + 242, "Shuttle", "position, velocity", "yellow", y)
+f.embed(X, y0 + 302, "Racket", "planned", None, y, planned=True)
 f.down(X + 241, y - 12, y - 3)
 f.tokens(X + 18, y, ("red", "blue", "yellow", None), 8, 27, 18, (30, 21))
 f.time(X + 18, X + 120, y + 102)

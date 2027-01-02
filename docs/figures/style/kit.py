@@ -136,6 +136,18 @@ class Fig:
             self.dot(*p, 9.5, "learned", "boxedge", 1.4)
         self.note(cx, y + 102, sub)
 
+    def embed(self, x, y, name, sub, color, into, planned=False):
+        """One kind of input through its own MLP into a token, then down to the sequence that starts at height into. x = left edge of the panel."""
+        self.text(x + 140, y, name, anchor="end", bold=not planned, color="gray" if planned else "ink")
+        self.note(x + 140, y + 18, sub, "end")
+        if planned:
+            return self.rect(x + 206, y - 11, 24, 32, "none", "gray", 1.2, 3, "3 3")
+        self.box(x + 145, y - 12, 44, 34, kind="learned")
+        self.text(x + 167, y + 11, "MLP")
+        self.arrow(x + 190, x + 204, y + 5)
+        self.rect(x + 206, y - 11, 24, 32, color, radius=3)
+        self.bend([(x + 232, y + 5), (x + 241, y + 5), (x + 241, into - 8)], head=False, r=6)
+
     def transformer(self, x, y, w, depth, players=("blue", "red"), steps=("Track", "Frame", "feed")):
         """One transformer block. Every step is norm, step, add. steps, from the bottom up: Track and Frame (attention in the rally transformer,
         rallychain/flight/rally_net.py), Self (plain causal attention, flight/model.py), feed. Returns its height: 590 for the rally, 360 for the flights."""
