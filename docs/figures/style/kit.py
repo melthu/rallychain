@@ -207,6 +207,14 @@ class Fig:
                 else:
                     self.rect(*at, "none", "gray", 1.2, 3, "3 3")
 
+    def numbers(self, x, y, values):
+        """A vector that comes out of a network, 128 real values as 16 by 8 cells, 104 wide and 64 high: the larger, the darker (lighter in dark mode)."""
+        ranked = sorted(values)
+        lo, hi = ranked[len(ranked) // 20], ranked[-len(ranked) // 20]
+        for i, v in enumerate(values):
+            u = min(max((v - lo) / (hi - lo), 0), 1)
+            self.rect(x + i % 16 * 6.5, y + i // 16 * 8, 5.7, 7.2, "gray", radius=1, opacity=round(.12 + .88 * u ** 1.5, 2))
+
     def pair(self, x, y, w, h, colors=("red", "blue"), columns=1, pitch=0):
         """Tokens that hold two things at once: the two colors touch, h each."""
         for c in range(columns):
