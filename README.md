@@ -119,7 +119,7 @@ Match videos and the ShuttleSet data are not included.
 2. W.-Y. Wang, W.-W. Du, W.-C. Peng, T.-U. Ik. [Benchmarking Stroke Forecasting with Stroke-Level Badminton Dataset](https://www.ijcai.org/proceedings/2024/1042). IJCAI, 2024.
 3. G. Jocher, J. Qiu. [Ultralytics YOLO11](https://docs.ultralytics.com/models/yolo11/). Software, 2024.
 4. S. Tarashima, M. A. Haq, Y. Wang, N. Tagawa. [Widely Applicable Strong Baseline for Sports Ball Detection and Tracking](https://arxiv.org/abs/2311.05237). BMVC, 2023.
-5. G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye, T.-Y. Liu. [LightGBM: A Highly Efficient Gradient Boosting Decision Tree](https://papers.nips.cc/paper/6907-lightgbm-a-highly-efficient-gradient-boosting-decision-tree). NeurIPS, 2017.
+5. G. Ke, Q. Meng, T. Finley, T. Wang, W. Chen, W. Ma, Q. Ye, T.-Y. Liu. [LightGBM: A Highly Efficient Gradient Boosting Decision Tree](https://proceedings.neurips.cc/paper/2017/file/6449f44a102fde848669bdd9eb6b76fa-Paper.pdf). NeurIPS, 2017.
 6. C. Zhang. [Birdseye: Full 3D Rally Reconstruction from Monocular Badminton Video](https://arxiv.org/abs/2612.20641). arXiv:2612.20641, 2026.
 7. X. Yang et al. [SAM 3D Body: Robust Full-Body Human Mesh Recovery](https://arxiv.org/abs/2602.15989). arXiv:2602.15989, 2026.
 8. L. Dong et al. [RacketVision: A Multiple Racket Sports Benchmark for Unified Ball and Racket Analysis](https://arxiv.org/abs/2511.17045). arXiv:2511.17045, 2025.
