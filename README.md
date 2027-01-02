@@ -36,11 +36,11 @@ The model predicts a call, meaning a shot and a direction (for example, cross sm
 
 After each rally, the prediction is adjusted for what each player has hit so far in the match.
 
-*Example in both figures: Momota v Axelsen, Malaysia Masters 2020 final, which was not in the training data for this prediction. Rackets are drawn by hand.*
+*Example in both figures: Momota v Axelsen, Malaysia Masters 2020 final, which was not in the training data for this prediction. The rackets are illustrations, not tracked.*
 
 ## Results
 
-Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out as the test set and have not been scored.
+Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out for a final test.
 
 | Next call (52,927 strokes, 67 matches) | Log loss ↓ | Top-1 | Top-3 |
 |---|---:|---:|---:|
