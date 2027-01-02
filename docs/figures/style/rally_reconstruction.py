@@ -38,7 +38,7 @@ for i in range(4 * 6):
 X, W = 234 + GAP, 420
 f.panel(X, TOP, W, BOTTOM - TOP, "green", "Read each frame")
 PITCH = 171
-for i, (name, title, sub, kind) in enumerate((("Court", "Camera fit", "to the court lines", "plain"), ("Players", "YOLO", "2D pose, 17 joints", "network"), ("Shuttle", "WASB", "3 frames at a time", "network"), ("3D pose, rackets", "SAM 3D Body", "RacketVision", "network"))):
+for i, (name, title, sub, kind) in enumerate((("Court", "Camera fit", "to the court lines", "plain"), ("Players", "YOLO", "2D pose, 17 joints", "network"), ("Shuttle", "WASB", "3 frames at a time", "network"), ("3D pose, racket", "SAM 3D Body", "RacketVision", "network"))):
     y, h, testing = TOP + 52 + i * PITCH, PITCH - 11, i == 3
     f.panel(X + 12, y, W - 24, h, "testing" if testing else "card")
     f.text(X + 28, y + 28, name, anchor="start", bold=True)
@@ -131,5 +131,5 @@ c.scene(f, X + 10, OUT + 50, W - 20, 250, HIT, 9, whole=True, hits={1: (-3, -17)
 f.text(X + 18, OUT + 332, "Hits", anchor="start", bold=True)
 f.text(X + 60, OUT + 332, "who and when", anchor="start", color="gray")
 c.timeline(f, X + 18, X + W - 18, OUT + 361, 9, c.HITS[8] + 6)
-f.key(X + 18, OUT + 399, c.WHO[:3] + (("testing", "3D pose, testing"), ("testing", "Rackets, testing")), 28)
+f.key(X + 18, OUT + 399, c.WHO[:3] + (("testing", "3D pose, testing"), ("testing", "Racket, testing")), 28)
 f.save(sys.argv[1] if len(sys.argv) > 1 else ".")
