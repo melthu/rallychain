@@ -1,9 +1,9 @@
 # Style of the README figures
 
-The rules that `rally_reconstruction.py` and `next_shot.py` follow. To draw a new figure in the same style:
+The rules that `rally_reconstruction.py`, `next_shot.py` and `win_probability.py` follow. To draw a new figure in the same style:
 
-1. Read the rules below and look at the two figures in `docs/figures/`.
-2. Copy the closer script: `next_shot.py` for a model, `rally_reconstruction.py` for a pipeline of steps.
+1. Read the rules below and look at the figures in `docs/figures/`.
+2. Copy the closest script: `next_shot.py` for a model, `win_probability.py` for a model built on another one (its figure is not in the README), `rally_reconstruction.py` for a pipeline of steps.
 3. Draw with `kit.py` (panels, boxes, arrows, tokens, transformer blocks, colors) and `court.py` (the court, players, rackets and flights from `rally.json`). If something is missing, add it to the kit so that every figure can use it.
 4. Run `python docs/figures/style/next_shot.py docs/figures`. It writes a light and a dark SVG. Needs only numpy.
 5. Look at both at full width and at about 840 px, the width on GitHub. Check them against every rule here and against the other figures.
@@ -29,7 +29,7 @@ Layers, counts and percentages come from the code and from real runs, never from
 - Every transformer gets the same open block, read bottom to top, with its number of layers at the top right.
 - Input name, its own MLP, its token, then the tokens over time, then the block, then named heads.
 - Tokens are plain cells. Things in the same moment are stacked, things in order run left to right. Two colors touching = one token holding both.
-- Every model ends in Shot and Direction.
+- Every next shot model ends in Shot and Direction. A network borrowed from another figure looks the same there, with "not retrained" in its subtitle.
 
 ## Layout
 - Input (green outline) on the left, models in the middle, output (white card) on the right.
@@ -37,4 +37,6 @@ Layers, counts and percentages come from the code and from real runs, never from
 - One 3D court picture, from the raised side corner, whole court visible, several shots, hits numbered in the hitter's color.
 - Hits are numbered in the hitter's color. Predicted shots are yellow like every flight, lettered A to D in white, thicker = likelier, and joined to the list by the letter.
 - Input and output boxes are the same height. Arrows split from the middle of the input box. Video = one strip of film, never separate frames. A 3D rally box always has the court, the hits timeline, then the color list (dashed gray = planned, dashed purple = testing).
+- Several small models side by side: each gets a picture of what it does, its name above and its answer next to it, and their lines join where the answers are combined. No stack of boxes that only hold words.
+- Charts: solid thin grid lines, the line in the player's color, the same numbered hits under it.
 - Real rally and real numbers. Sketched lines are dashed.
