@@ -1,7 +1,7 @@
 """Refit the court on a cached background (bg.jpg) and recompute player feet (court units) from cached keypoints.
-python perception/refit_court.py <match>"""
+python reconstruction/refit_court.py <match>"""
 import sys, os, numpy as np, cv2
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/perception', f'{ROOT}/video']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/reconstruction', f'{ROOT}/video']
 import court2, court
 m = sys.argv[1]; W = f'{ROOT}/data/work/{m}'
 bg = cv2.imread(f'{W}/bg.jpg'); H, sc = court2.detect(bg)

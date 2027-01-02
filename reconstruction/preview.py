@@ -1,7 +1,7 @@
 """Short by-eye check clip for a match: 2 rallies with court fit, shuttle trail and skeletons (no labels needed).
 Written to data/checks/preview/<match>.mp4 while the rally clip still exists."""
 import sys, os, numpy as np, pandas as pd, cv2
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/perception', f'{ROOT}/video']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/reconstruction', f'{ROOT}/video']
 import court
 SK = [(5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16)]
 

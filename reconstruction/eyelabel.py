@@ -2,7 +2,7 @@
 every 32 px) of the anchor frame next to a time-coded motion composite of +-7 frames (blue before, red = the anchor frame,
 yellow/green after). Claude answers per panel with crop coordinates "x,y", "out" (shuttle not in the picture) or "?".
 merge(match, answers) adds them as label 'eye' / 'none' and re-fills the gaps around them.
-python perception/eyelabel.py make <match> [--max 40]"""
+python reconstruction/eyelabel.py make <match> [--max 40]"""
 import os, sys, json, numpy as np, pandas as pd, cv2
 sys.path.insert(0, os.path.dirname(__file__))
 import framefeat, shuttle_labels as SL

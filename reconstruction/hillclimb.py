@@ -1,8 +1,8 @@
-"""Run a perception config (CFG overrides) on split A and B x 3 seeds, score with the G6 scorer on the processed matches,
+"""Run a reconstruction config (CFG overrides) on split A and B x 3 seeds, score with the G6 scorer on the processed matches,
 and log each run to the ledger as goal g6. Model names carry the match-set size (e.g. v0@52) so decisions compare like
-with like.  python perception/hillclimb.py <model> '<json overrides>' [--decide <incumbent>] [--baseline]"""
+with like.  python reconstruction/hillclimb.py <model> '<json overrides>' [--decide <incumbent>] [--baseline]"""
 import sys, os, json, glob, argparse
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/perception', ROOT]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/reconstruction', ROOT]
 import pandas as pd, strokes, evaluate
 from rallychain.eval import ledger, accept
 

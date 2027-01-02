@@ -1,9 +1,9 @@
-"""Per-match perception features, cached so the video can be deleted afterwards.
+"""Per-match reconstruction features, cached so the video can be deleted afterwards.
 data/work/<match>/: framemap.csv, rallies_ball.csv (TrackNetV3), H.npy + court.jpg, pose.npz, features.done
-python perception/features.py <match> [--keep-video]"""
+python reconstruction/features.py <match> [--keep-video]"""
 import os, sys, argparse, subprocess, numpy as np, pandas as pd, cv2
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-sys.path[:0] = [ROOT, f'{ROOT}/video', f'{ROOT}/perception']
+sys.path[:0] = [ROOT, f'{ROOT}/video', f'{ROOT}/reconstruction']
 import windows, court, court2
 TN = f'{ROOT}/data/ext/TrackNetV3'
 TEST = set(pd.read_csv(f'{ROOT}/splits/test_matches.csv').match)

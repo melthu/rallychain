@@ -1,5 +1,5 @@
 """Download tuning/canary match videos (720p, video only) into data/videos, never test, keeping the cache under CAP_GB.
-python perception/fetch.py [--n 4] [--role tuning]"""
+python reconstruction/fetch.py [--n 4] [--role tuning]"""
 import os, sys, glob, argparse, subprocess, pandas as pd
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CAP_GB = 4.0

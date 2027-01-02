@@ -7,7 +7,7 @@ clean(rb, scene, seg) -> (clean DataFrame Frame,Visibility,X,Y, stats). Steps, i
     while those two points are < JUMP px apart (tracker snapped to a board/shoe/light and came back) -> removed
   3 isolated: a single point > JUMP px from both neighbours -> removed
   4 refill: gaps of <= MAX_GAP frames inside one rally window and main camera, cubic through +-K points (shuttle_labels.fill)
-python perception/clean_track.py <rallies_ball.csv> <scene.npy> <framemap.csv> <out.csv>"""
+python reconstruction/clean_track.py <rallies_ball.csv> <scene.npy> <framemap.csv> <out.csv>"""
 import sys, os, numpy as np, pandas as pd
 sys.path.insert(0, os.path.dirname(__file__))
 import shuttle_labels as SL

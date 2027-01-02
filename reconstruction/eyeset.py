@@ -3,8 +3,8 @@ Panels are made BLIND (no tracker marks): 256x192 crop x3 of the anchor frame + 
 same as eyelabel.py. Claude answers 'x,y' (crop px), 'out' (shuttle not in picture / not a court view) or '?'.
 Main-camera frames only when a scene score file is given (corr >= 0.85).
 Anchors: frames where two tracks disagree (strata lost/gain/far) plus random frames where either sees the shuttle.
-  python perception/eyeset.py make <name> <video> <trackA.csv> <trackB.csv> <outdir> [n_dis] [n_rand]
-  python perception/eyeset.py score <outdir> <answers.json> <track.csv>...   (hit = within TOL px, or both say 'out')
+  python reconstruction/eyeset.py make <name> <video> <trackA.csv> <trackB.csv> <outdir> [n_dis] [n_rand]
+  python reconstruction/eyeset.py score <outdir> <answers.json> <track.csv>...   (hit = within TOL px, or both say 'out')
 Never used for training."""
 import os, sys, json, numpy as np, pandas as pd, cv2
 sys.path.insert(0, os.path.dirname(__file__))

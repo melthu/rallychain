@@ -1,7 +1,7 @@
 """Export TrackNet fine-tune samples for one match: N_SEQ sequences of 8 consecutive frames whose labels are all known
 (ok / interp / eye = shuttle at x,y; none = no shuttle), resized to 512x288 JPEG, plus the match median background
 (TrackNetV3 bg_mode 'concat'). Sampling favours hard frames (interp/eye/none, low tracker confidence around hits).
-Out: data/tn_ft/<match>/{f/<frame>.jpg, labels.csv, median.jpg, meta.json}.  python perception/tn_export.py <match>..."""
+Out: data/tn_ft/<match>/{f/<frame>.jpg, labels.csv, median.jpg, meta.json}.  python reconstruction/tn_export.py <match>..."""
 import os, sys, json, numpy as np, pandas as pd, cv2
 from PIL import Image
 sys.path.insert(0, os.path.dirname(__file__))

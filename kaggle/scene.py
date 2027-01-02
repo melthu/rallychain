@@ -4,7 +4,7 @@ import os, sys, glob, tarfile, shutil, time
 from multiprocessing import Pool
 t0 = time.time(); ROOT = '/tmp/rallychain'; W = '/kaggle/working'
 tarfile.open(glob.glob('/kaggle/input/**/rallychain_code.tgz', recursive=True)[0]).extractall('/tmp')
-sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, shuttle_labels as SL
+sys.path.insert(0, f'{ROOT}/reconstruction'); import numpy as np, shuttle_labels as SL
 vids = {}
 for d in glob.glob('/kaggle/input/**/rallies.mp4', recursive=True): vids[os.path.basename(os.path.dirname(d))] = d
 for t in [p for p in glob.glob('/kaggle/input/**/*.tar', recursive=True) if os.path.isfile(p) and 'rc-clips' in p]:

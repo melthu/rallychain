@@ -1,7 +1,7 @@
 """Export TrackNet fine-tune sequences around single eye-labelled frames (hard cases: long gaps, high lifts, junk
 detections). Each label gives one 8-frame sequence with the labelled frame at a random position; the other 7 frames are
 unlabelled (vis = -1, masked out of the loss by tn_train.py). Same on-disk format as tn_export.py.
-python perception/tn_export_hard.py <labels.csv: match,frame,X,Y> <out dir> <match>=<rallies.mp4> ..."""
+python reconstruction/tn_export_hard.py <labels.csv: match,frame,X,Y> <out dir> <match>=<rallies.mp4> ..."""
 import os, sys, json, numpy as np, pandas as pd, cv2
 from PIL import Image
 W_, H_, SEQ = 512, 288, 8

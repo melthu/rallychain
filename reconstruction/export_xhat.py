@@ -5,7 +5,7 @@ ShuttleSet court units (ShuttleSet's player_location_* convention: feet). Every 
 that match (fold models of the given split). No gold label is used to make any field. With f3d=True also the 3D flight
 fit of each stroke (hit to the next predicted hit), read from the run's flight3d_cache.pkl: f3_* columns (flight3d.COLS)."""
 import sys, os, glob, numpy as np, pandas as pd
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/perception', ROOT]
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/reconstruction', ROOT]
 import framefeat
 
 def export(model, split, seed=0, out=None, with_gold=False, f3d=False, clockfix=False):

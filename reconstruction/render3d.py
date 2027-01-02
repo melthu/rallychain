@@ -1,10 +1,10 @@
-"""Side-by-side rally video for checking perception by eye: video (left) with the raw tracker shuttle (red), the
+"""Side-by-side rally video for checking rally reconstruction by eye: video (left) with the raw tracker shuttle (red), the
 cleaned track (green) and the 3D arc projected back into the picture (cyan); 3D rally (right) as a top view and a side
 view in metres: shuttle from the raw track's 3D fit (red) and the cleaned track's 3D fit (green), players' feet (white).
 Frames are read in order (no seeking). Header: set/rally, seconds into the rally, clip frame, camera (main/other).
-python perception/render3d.py <match> <rallies.mp4> <scene.npy> <raw.csv> <clean.csv> <r3d_raw.pkl> <r3d_clean.pkl> <out.mp4> 2:2,2:27"""
+python reconstruction/render3d.py <match> <rallies.mp4> <scene.npy> <raw.csv> <clean.csv> <r3d_raw.pkl> <r3d_clean.pkl> <out.mp4> 2:2,2:27"""
 import sys, os, pickle, subprocess, numpy as np, pandas as pd, cv2
-R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [R, f'{R}/perception']
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [R, f'{R}/reconstruction']
 import camera
 m, vid, scp, rawp, clp, p_raw, p_cl, out, want = sys.argv[1:10]
 want = [tuple(map(int, w.split(':'))) for w in want.split(',')]

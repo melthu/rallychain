@@ -1,4 +1,4 @@
-"""Kaggle kernel: perception pass + fine-tune prep for every rally clip in the attached rc-clips-* datasets.
+"""Kaggle kernel: reconstruction pass + fine-tune prep for every rally clip in the attached rc-clips-* datasets.
 GPU 0: TrackNetV3 (+InpaintNet, fast loader) with the checkpoint in TN_CKPT (default: original weights).
 GPU 1: YOLO11s-pose (half precision).  Then CPU: shuttle pseudo-labels + TrackNet fine-tune export.
 Outputs in /kaggle/working/out: work/<match>/ (everything but the video) and tn_ft/<match>.tar."""
@@ -32,7 +32,7 @@ for m in {lst!r}:
     print('TN', m, r.returncode, round(time.time() - t), r.stderr[-300:] if r.returncode else '', flush=True)
 """
 def pose_code(lst): return f"""
-import os, sys, time, numpy as np; sys.path[:0] = ['{ROOT}/perception', '{ROOT}']
+import os, sys, time, numpy as np; sys.path[:0] = ['{ROOT}/reconstruction', '{ROOT}']
 os.environ['RC_DEVICE'] = '0'; os.environ['RC_HALF'] = '1'; import features
 for m in {lst!r}:
     t = time.time(); d = '{WORK}/' + m
@@ -46,7 +46,7 @@ for p in ps: p.wait()
 print('tracker done min', round((time.time() - t0) / 60, 1), flush=True)
 # 2) pose on the GPUs in the background while the CPU makes labels
 pp = [subprocess.Popen([sys.executable, '-c', pose_code(pose_list[g::ngpu])], env=env(g)) for g in range(ngpu)] if pose_list else []
-sys.path[:0] = [f'{ROOT}/perception', ROOT]
+sys.path[:0] = [f'{ROOT}/reconstruction', ROOT]
 OUT = f'{W}/out'; os.makedirs(f'{OUT}/tn_ft', exist_ok=True)
 def label(m):
     import shuttle_labels, tn_export

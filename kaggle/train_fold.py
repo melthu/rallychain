@@ -22,7 +22,7 @@ have = sorted(m for m in os.listdir(DATA) if os.path.exists(f'{DATA}/{m}/labels.
 train = [m for m in have if m not in held and m in set(F.match)]; val = [m for m in have if m in held]
 print('train', len(train), 'val', len(val), flush=True)
 TN = f'{ROOT}/data/ext/TrackNetV3'; ck = f"{OUT}/{CFG['tag']}_f{CFG['fold']}.pt"
-r = subprocess.run([sys.executable, f'{ROOT}/perception/tn_train.py', '--data', DATA, '--tn', TN, '--train', ','.join(train),
+r = subprocess.run([sys.executable, f'{ROOT}/reconstruction/tn_train.py', '--data', DATA, '--tn', TN, '--train', ','.join(train),
                     '--val', ','.join(val), '--out', ck, '--epochs', str(CFG['epochs']), '--lr', str(CFG['lr']), '--bs', str(CFG['bs']),
                     '--val_n', str(CFG['val_n'])])
 print('train rc', r.returncode, 'min', round((time.time() - t0) / 60, 1), flush=True)

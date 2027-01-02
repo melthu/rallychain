@@ -1,10 +1,10 @@
 """Perception model v0: per-frame LightGBM hit/hitter detector -> peak decoding -> stroke rows -> shot-type LightGBM
 -> hitter names (torso-appearance identity) -> landing (receiver's feet at the next hit; last stroke: last shuttle point).
 Cross-validated by match: predictions for a match come only from models fit on other folds' matches.
-python perception/strokes.py --split A --seed 0 [--name v0]"""
+python reconstruction/strokes.py --split A --seed 0 [--name v0]"""
 import os, sys, json, argparse, numpy as np, pandas as pd, lightgbm as lgb
 from scipy.signal import find_peaks
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/perception', f'{ROOT}/video']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/reconstruction', f'{ROOT}/video']
 import framefeat, camera
 from rallychain.data import load_strokes, DATA_ROOT, norm_name
 WORK = framefeat.WORK
@@ -59,7 +59,7 @@ def decode(F, P):
     return pd.DataFrame(out)
 
 def stroke_feats(F, S):
-    """Geometry/appearance features per stroke from perception only."""
+    """Geometry/appearance features per stroke from rally reconstruction only."""
     S = S.sort_values(['seg', 'i']).reset_index(drop=True)
     S['k'] = S.groupby('seg').cumcount(); S['n_in_rally'] = S.groupby('seg').i.transform('size')
     S['is_last'] = (S.k == S.n_in_rally - 1).astype(int)
@@ -246,7 +246,7 @@ def fit_fold(tr, gold, seed):
     """Hit model, type model (and the optional push/lift model) fit on the training matches tr."""
     plclf = plc = None
     clf, cols = fit_hit(tr, gold, seed)
-    # type model: trained on gold-timed strokes of training matches with perception features
+    # type model: trained on gold-timed strokes of training matches with reconstruction features
     TS = []
     for m in tr:
         F = frames(m, gold); g = gold[gold.match == m]; r, o = clk(m)

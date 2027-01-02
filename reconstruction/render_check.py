@@ -1,8 +1,8 @@
 """Annotated rally video for eyeballing: court fit (red), shuttle trail (yellow), skeletons, predicted strokes
 (white: frame, hitter, type) vs gold (green when it matches, red when it does not).
-python perception/render_check.py <match> <pred_csv> <out.mp4> --rallies 1:1,1:2"""
+python reconstruction/render_check.py <match> <pred_csv> <out.mp4> --rallies 1:1,1:2"""
 import sys, os, argparse, numpy as np, pandas as pd, cv2
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/perception', f'{ROOT}/video']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/reconstruction', f'{ROOT}/video']
 import framefeat, court
 from rallychain.data import load_strokes
 SK = [(5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12), (11, 13), (13, 15), (12, 14), (14, 16)]

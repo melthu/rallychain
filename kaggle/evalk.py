@@ -1,4 +1,4 @@
-"""Kaggle CPU kernel: perception eval (hillclimb.py runs + accept decision) off the Mac.
+"""Kaggle CPU kernel: reconstruction eval (hillclimb.py runs + accept decision) off the Mac.
 Inputs: rallychain-code (code tgz incl. results/ledger.jsonl), rallychain-evaldata (work.tar: data/work minus videos/thumbs,
 coachai.tar: ShuttleSet), optional kernel outputs with out/work/<match>/ files that replace the base ones (e.g. re-tracked
 rallies_ball.csv). CFG_INLINE (prepended by the pusher): {"overlay": [...kernel slugs or 'all'], "jobs": [{"model", "over",
@@ -48,8 +48,8 @@ if CFG.get('ball_csv'):   # replace every match's shuttle track with <match>_<su
         m = os.path.basename(p)[:-len(suf) - 5]; dst = f'{ROOT}/data/work/{m}'
         if not os.path.isdir(dst): continue
         if sum(1 for _ in open(p)) < 100: STEPS.setdefault('ball_csv_empty', []).append(m); continue   # tracker read no video frames: keep the stock track
-        if CFG.get('ball_fuse'):   # fill WASB gaps with stock points that join smoothly, main camera only (perception/fuse_track.py)
-            sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, fuse_track, shuttle_labels as SL
+        if CFG.get('ball_fuse'):   # fill WASB gaps with stock points that join smoothly, main camera only (reconstruction/fuse_track.py)
+            sys.path.insert(0, f'{ROOT}/reconstruction'); import numpy as np, pandas as pd, fuse_track, shuttle_labels as SL
             sc = f'{dst}/scene.npy'; main = np.load(sc) >= SL.OFF_CORR if os.path.exists(sc) else None
             fu, nf = fuse_track.fuse(pd.read_csv(p), pd.read_csv(f'{dst}/rallies_ball.csv'), main); fu.to_csv(f'{dst}/rallies_ball.csv', index=False)
             print('fuse', m, nf, 'main' if main is not None else 'no scene', flush=True)
@@ -58,8 +58,8 @@ if CFG.get('ball_csv'):   # replace every match's shuttle track with <match>_<su
         STEPS['ball_csv'].append(m)
     print('ball_csv', suf, len(STEPS['ball_csv']), 'empty, stock kept:', STEPS.get('ball_csv_empty'), flush=True)
     if len(STEPS['ball_csv']) < 67: raise SystemExit(f"ball_csv {suf}: only {len(STEPS['ball_csv'])} matches")
-if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) wherever a scene.npy (main-camera score) exists
-    sys.path.insert(0, f'{ROOT}/perception'); import numpy as np, pandas as pd, clean_track
+if CFG.get('clean'):   # automatic track cleanup (reconstruction/clean_track.py) wherever a scene.npy (main-camera score) exists
+    sys.path.insert(0, f'{ROOT}/reconstruction'); import numpy as np, pandas as pd, clean_track
     if CFG.get('clean_only'): assert set(CFG['clean_only']) <= set(clean_track.STEPS), CFG['clean_only']; clean_track.ONLY = set(CFG['clean_only'])
     for sc in glob.glob(f'{ROOT}/data/work/*/scene.npy'):
         d = os.path.dirname(sc); fm = pd.read_csv(f'{d}/framemap.csv'); rb = pd.read_csv(f'{d}/rallies_ball.csv')
@@ -68,7 +68,7 @@ if CFG.get('clean'):   # automatic track cleanup (perception/clean_track.py) whe
         if os.path.exists(f'{d}/flight3d_cache.pkl'): os.remove(f'{d}/flight3d_cache.pkl')
         STEPS['clean'].append(os.path.basename(d)); print('clean', os.path.basename(d), st, flush=True)
 for j in CFG.get('jobs', []):
-    cmd = [sys.executable, 'perception/hillclimb.py', j['model'], json.dumps(j.get('over', {}))]
+    cmd = [sys.executable, 'reconstruction/hillclimb.py', j['model'], json.dumps(j.get('over', {}))]
     if j.get('baseline'): cmd.append('--baseline')
     if j.get('decide'): cmd += ['--decide', j['decide']]
     env = dict(os.environ, HC_SPLITS=','.join(j.get('splits', ['A', 'B'])), HC_SEEDS=','.join(map(str, j.get('seeds', [0, 1, 2]))))
@@ -92,7 +92,7 @@ if CFG.get('export'):   # x̂ export of a finished run: {model, split, seed, clo
         for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):   # the run's clock (fine.txt is made during a run, not stored in work.tar for every match)
             m = os.path.basename(p)[:-10]
             if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
-    sys.path.insert(0, f'{ROOT}/perception'); import export_xhat, camera; camera.FIT = bool(CFG.get('camfit'))
+    sys.path.insert(0, f'{ROOT}/reconstruction'); import export_xhat, camera; camera.FIT = bool(CFG.get('camfit'))
     os.makedirs(f'{W}/export', exist_ok=True)
     print('export', export_xhat.export(X['model'], X['split'], X.get('seed', 0), out=f"{W}/export/xhat_{X['model'].replace('@', '_')}_{X['split']}{X.get('seed', 0)}.csv",
                                        f3d=True, clockfix=X.get('clockfix', False)), flush=True)
@@ -118,7 +118,7 @@ if CFG.get('rally3d'):   # 3D rally for every match from an attached run's predi
     for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):
         m = os.path.basename(p)[:-10]
         if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
-    sys.path.insert(0, f'{ROOT}/perception'); import camera, framefeat, rally3d_all
+    sys.path.insert(0, f'{ROOT}/reconstruction'); import camera, framefeat, rally3d_all
     camera.FIT = bool(X.get('camfit')); framefeat.CLOCKFIX = True
     rally3d_all.main(src, f'{W}/r3d', only=tuple(X.get('only', ())), procs=os.cpu_count()); print('rally3d done', flush=True)
 
@@ -137,7 +137,7 @@ if CFG.get('f3only'):   # stroke-file 3D fits only (flight3d with contact + last
     for p in glob.glob('/kaggle/input/**/f3d/*_clock.txt', recursive=True):
         m = os.path.basename(p)[:-10]
         if os.path.isdir(f'{ROOT}/data/work/{m}'): shutil.copy(p, f'{ROOT}/data/work/{m}/fine.txt')
-    sys.path.insert(0, f'{ROOT}/perception'); import camera, framefeat, flight3d
+    sys.path.insert(0, f'{ROOT}/reconstruction'); import camera, framefeat, flight3d
     camera.FIT = True; framefeat.CLOCKFIX = True; assert flight3d.FIX and flight3d.LAST
     ms = [m for m in X['only'] if os.path.exists(f'{src}/{m}.csv')]; print('f3only', len(ms), 'matches', flush=True)
     import multiprocessing as mp

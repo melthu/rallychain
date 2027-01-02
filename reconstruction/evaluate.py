@@ -1,5 +1,5 @@
-"""Score perception output x̂ (stroke records) against ShuttleSet gold x with the G6 scorer.
-Protocol: strokes inside gold rally windows (perception/windows.py). A predicted stroke is a TP only if it is within
+"""Score reconstruction output x̂ (stroke records) against ShuttleSet gold x with the G6 scorer.
+Protocol: strokes inside gold rally windows (reconstruction/windows.py). A predicted stroke is a TP only if it is within
 +-3 frames of a gold stroke AND hitter AND type match (missed strokes count as wrong). Must-not-worsen: median landing
 error (m) on time-matched strokes. Folds = splits/folds.csv (fold_a / fold_b); test matches are refused.
 

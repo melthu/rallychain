@@ -13,7 +13,7 @@ against 1.321 and 47.9% for raw fields. Rally
 outcome is hard to predict: win-probability AUC is 0.556. A rally simulator built from the next-shot
 and rally-end models matches real rally length, error share and shot mix within 1.4 points. It
 reproduces the one-shot best-shot gain (+2.8 points), which rests on shots professionals rarely
-play in that state. A perception prototype classifies shot type
+play in that state. A reconstruction prototype classifies shot type
 from geometry with 77.8% top-1 accuracy.
 
 ## 1. Goals
@@ -36,7 +36,7 @@ homography. Fields that leak the target are removed (Appendix B).
 ## 3. System
 
 ```
- video ──► perception ──► stroke records x̂ / 3D rally ──► game models (goals 1–5)
+ video ──► rally reconstruction ──► stroke records x̂ / 3D rally ──► game models (goals 1–5)
                                ▲
           ShuttleSet labels x ─┘
 ```
@@ -68,7 +68,7 @@ and on x is tracked as a guardrail.
 | o | Outcome of a shot: in, net, out or winner |
 | s, s′ | State with a player about to hit; state after a lands |
 | V(s) | P(the player about to hit wins the rally) |
-| x, x̂ | ShuttleSet labels; stroke records produced by perception from video |
+| x, x̂ | ShuttleSet labels; stroke records produced by rally reconstruction from video |
 | DR | Doubly robust off-policy estimate from real rallies |
 
 ### 4.3 Models, metrics and gates
@@ -91,7 +91,7 @@ Entries marked * are proposed and not yet confirmed.
 * A change is accepted if its paired per-fold gain exceeds 2 SE and holds on ≥ 4 of 5 folds on
   split A, and exceeds 1 SE on split B. Each gain is averaged over 3 seeds. Gates change only with
   mel's approval.
-* All scores are out-of-fold. x̂ for a match comes only from a perception model not trained on it.
+* All scores are out-of-fold. x̂ for a match comes only from a rally reconstruction model not trained on it.
 * Video scores use every labelled stroke as a target. A missed rally counts as wrong.
 * Best shot, policy and the 3D rally lack direct ground truth, so human checks weigh more there.
 * Final run: retrain on all 80 development matches and score once on the 14 test matches, on x and x̂.
@@ -286,7 +286,7 @@ rallychain/sim/                 rally-end model, simulator, analog sampler (goal
 scripts/eval/, scripts/review/  harness and review-page scripts
 scripts/sim/                    simulator scoring, best-shot re-check, off-policy calibration
 analysis/playstyles/            goal 4
-video/                          perception prototype
+video/                          reconstruction prototype
 splits/                         test (locked), canary, folds
 ```
 

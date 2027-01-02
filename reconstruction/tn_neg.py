@@ -1,7 +1,7 @@
 """Verified 'no shuttle' TrackNet training sequences: runs of 8 frames that the camera score puts clearly off the main
 camera (scene corr < NEG_CORR: close-ups, crowd, replays from other angles), all labelled vis=0. Written into the same
 format as tn_export_hard.py (f/<frame>.jpg 512x288, labels.csv, meta.json starts), merged into an existing match dir.
-  python perception/tn_neg.py <hard_dir> <scene.npy> <rallies.mp4> <match> [n_seq]"""
+  python reconstruction/tn_neg.py <hard_dir> <scene.npy> <rallies.mp4> <match> [n_seq]"""
 import os, sys, json, numpy as np, pandas as pd, cv2
 from PIL import Image
 W_, H_, SEQ, NEG_CORR = 512, 288, 8, 0.5

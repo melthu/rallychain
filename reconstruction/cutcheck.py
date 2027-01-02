@@ -3,14 +3,14 @@ hit model, decoding, stroke features, 3D flight fit, type, landing) is re-run on
 cut point removed (shuttle and pose blanked, those frames never decoded), as if the broadcast stopped there. The rows before
 the cut are compared with the same rally run uncut. Players' names come from the whole-match run (a match-level map).
 
-check:  python perception/cutcheck.py check '<CFG json>' --matches a,b --rallies 30 --offsets 0,-0.3 --out DIR
-export: python perception/cutcheck.py export '<CFG json>' [--matches ...] --offsets 0 --out DIR
+check:  python reconstruction/cutcheck.py check '<CFG json>' --matches a,b --rallies 30 --offsets 0,-0.3 --out DIR
+export: python reconstruction/cutcheck.py export '<CFG json>' [--matches ...] --offsets 0 --out DIR
   check: chosen rallies, cut at every predicted hit j >= 1 (plus offset seconds); writes rows.csv, summary.json/.txt.
   export: every rally of the matches, cut at every predicted hit j >= 1; writes live.csv: per cut the last row before it
   (the flight still in the air at the cut) as the cut run sees it, plus how many earlier rows changed.
 Models: --load-models DIR (fold_<f>.pkl) or fit here (and --save-models DIR). Only fold models of split A/B, seed 0..."""
 import os, sys, json, glob, pickle, argparse, time, multiprocessing as mp, numpy as np, pandas as pd
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/perception', f'{ROOT}/video']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [ROOT, f'{ROOT}/reconstruction', f'{ROOT}/video']
 import strokes, framefeat, flight3d, camera
 from rallychain.data import load_strokes
 

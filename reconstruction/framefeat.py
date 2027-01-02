@@ -1,4 +1,4 @@
-"""Per-frame features for the learned hit/hitter detector, built from cached perception outputs only (no gold).
+"""Per-frame features for the learned hit/hitter detector, built from cached reconstruction outputs only (no gold).
 load(match) -> DataFrame, one row per frame of the rally-window clip, with src_frame/set/rally (window ids), and
 gold_targets(match, F) adds y (0 none, 1 near hit, 2 far hit) for training."""
 import os, numpy as np, pandas as pd

@@ -1,4 +1,4 @@
-"""3D rally from perception outputs: court (metres), pseudo-3D poses (2D keypoints back-projected onto a vertical plane
+"""3D rally from reconstruction outputs: court (metres), pseudo-3D poses (2D keypoints back-projected onto a vertical plane
 through each player's feet), physics-fit shuttle path per flight. build(match, S) with S = predicted strokes
 (columns set, rally, src_frame, side). Returns per-rally dicts + stage checks (reprojection, physics plausibility)."""
 import os, numpy as np, pandas as pd

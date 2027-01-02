@@ -1,6 +1,6 @@
 """Frame-index check: the frames our tools read must equal ffmpeg's decode of the same frame number (select=eq(n,k)).
 Covers eyeset/eyelabel/tn_export style sequential reads, and shows that cv2 seeking is wrong on these clips.
-python perception/test_frames.py <rallies.mp4> [k ...]"""
+python reconstruction/test_frames.py <rallies.mp4> [k ...]"""
 import sys, subprocess, numpy as np, cv2
 
 def ffmpeg_frame(vid, k, w=1280, h=720):

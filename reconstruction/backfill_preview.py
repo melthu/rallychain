@@ -1,6 +1,6 @@
 """Previews for matches processed before preview.py existed: re-download, re-cut the same windows, render, delete."""
 import os, sys, subprocess, pandas as pd
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/perception', f'{ROOT}/video']
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [f'{ROOT}/reconstruction', f'{ROOT}/video']
 import windows, preview
 man = pd.read_csv(f'{ROOT}/video/manifest/manifest.csv').set_index('match')
 for m in sorted(os.listdir(f'{ROOT}/data/work')):

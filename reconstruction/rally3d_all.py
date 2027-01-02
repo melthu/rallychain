@@ -1,10 +1,10 @@
-"""Build the 3D rally (perception/rally3d.build: per-flight physics fits joined into one rally) for every match that has a
+"""Build the 3D rally (reconstruction/rally3d.build: per-flight physics fits joined into one rally) for every match that has a
 predicted-stroke csv, and score it with physics checks (no gold used).
-python perception/rally3d_all.py <pred_dir> <out_dir> [match ...]
+python reconstruction/rally3d_all.py <pred_dir> <out_dir> [match ...]
 Writes <out_dir>/<match>.pkl (build output, players' feet only), <out_dir>/flights.csv (one row per flight) and
 <out_dir>/rallies.csv (one row per rally)."""
 import sys, os, time, pickle, numpy as np, pandas as pd
-R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [R, f'{R}/perception']
+R = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); sys.path[:0] = [R, f'{R}/reconstruction']
 import framefeat, camera, rally3d
 framefeat.CLOCKFIX = True
 NET_Y, NET_H = 6.7, 1.524
