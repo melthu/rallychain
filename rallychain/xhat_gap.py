@@ -43,19 +43,22 @@ def label_table(split: str, matches, label_shift: dict | None = None) -> pd.Data
 
 
 F3_PREFIX = "f3_"  # every 3D flight column of the x̂ export (perception/flight3d.py COLS)
+F3_LAST_ONLY = ("f3_ends_net", "f3_med_px_toland")  # say something only about a rally's last flight: never an input
 
 
 def f3_lags(t: pd.DataFrame, n_lags: int = 2) -> pd.DataFrame:
     """3D flight features of the strokes BEFORE the target (lag 1 = the incoming flight, whose end
     height is the target's contact height). Never the target's own flight: its fit sees the outgoing
-    trajectory, which would leak the target's type."""
-    cols = [c for c in t.columns if c.startswith(F3_PREFIX)]
+    trajectory, which would leak the target's type. A target the video missed (no hit frame) has no lag 1
+    flight either, since that fit runs on past the missed hit (blanked from Dec 24 on)."""
+    cols = [c for c in t.columns if c.startswith(F3_PREFIX) and c not in F3_LAST_ONLY]
+    unseen = t.frame_num.isna().to_numpy()
     X = pd.DataFrame(index=t.index)
     sh = t.groupby("rally_id", sort=False)[cols]
     for k in range(1, n_lags + 1):
         s = sh.shift(k)
         for c in cols:
-            X[f"{c}_lag{k}"] = s[c]
+            X[f"{c}_lag{k}"] = s[c].mask(unseen) if k == 1 else s[c]
     return X
 
 
@@ -74,6 +77,7 @@ def _xhat_rows(x: pd.DataFrame, lab: pd.DataFrame) -> pd.DataFrame:
     nA, nB = names.name_A.reindex(x.match).to_numpy(), names.name_B.reindex(x.match).to_numpy()
     r["opponent"] = np.where(x.hitter.to_numpy() == nA, nB, nA)
     r["y"] = x.type.map(TYPE2ID).fillna(UNKNOWN_ID).astype(int).to_numpy()
+    r["far"] = (x.side == "far").to_numpy()
     for p in PTS:
         r[f"{p}_cx"], r[f"{p}_cy"] = x[f"{p}_cx"].to_numpy(), x[f"{p}_cy"].to_numpy()
     for c in VIDEO_MISSING:
@@ -141,6 +145,7 @@ def xhat_features(lab: pd.DataFrame, x: pd.DataFrame, build) -> tuple[pd.DataFra
         is_ph = t.lab_idx.isin(ph.lab_idx) & t.frame_num.isna()
         prev_h = t.groupby("rally_id").hitter.shift(1)
         prev_o = t.groupby("rally_id").opponent.shift(1)
+        t["far"] = t.far.astype(object).where(~is_ph, ~t.groupby("rally_id").far.shift(1).fillna(True).astype(bool)).astype(bool)
         t.loc[is_ph, "hitter"] = prev_o[is_ph]
         t.loc[is_ph, "opponent"] = prev_h[is_ph]
         Fk = build(t)

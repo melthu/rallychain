@@ -84,6 +84,7 @@ class Rally:
     land: np.ndarray        # (n, 2) target landing (u, v), nan if unknown
     idx: np.ndarray         # (n,) row index in the stroke table
     winner: str | None
+    dirn: np.ndarray | None = None  # (n,) call direction 0/1/2 of the target (rallychain/calls.py), -1 unknown
 
 
 def pressure(sh, so):
@@ -96,6 +97,9 @@ def build_rallies(d: pd.DataFrame, extra: pd.DataFrame | None = None) -> list[Ra
     """extra: optional per-stroke inputs (index = d.index), appended to ctx with known flags;
     NaN -> 0 + flag 0, so missing fields (video records) are masked the same way."""
     d = add_frames(d)
+    from ..calls import labels as call_labels
+    lab = call_labels(d)
+    d["call_dir"] = np.where(d.is_target.to_numpy() & (lab["call"] >= 0), lab["dir"], -1)
     if extra is not None:
         ex = extra.loc[d.index].to_numpy(float)
         ex = np.concatenate([np.nan_to_num(ex), (~np.isnan(ex)).astype(float)], 1).astype(np.float32)
@@ -120,7 +124,7 @@ def build_rallies(d: pd.DataFrame, extra: pd.DataFrame | None = None) -> list[Ra
             hitter=g.hitter.to_numpy(), opponent=g.opponent.to_numpy(),
             y=g.y.to_numpy(int), is_target=g.is_target.to_numpy(bool),
             land=g[["landing_u", "landing_v"]].to_numpy(float), idx=g.index.to_numpy(),
-            winner=g.rally_winner.iat[0]))
+            winner=g.rally_winner.iat[0], dirn=g.call_dir.to_numpy(int)))
     return out
 
 
@@ -139,7 +143,7 @@ def collate(rs: list[Rally], player_ids: dict[str, int] | None = None) -> dict[s
         "opponent": torch.zeros(B, T, dtype=torch.long),
         # the stroke's own full fields (for autoencoder targets / B's latent targets)
         "self_cat": torch.zeros(B, T, nf, dtype=torch.long), "self_num": torch.zeros(B, T, 8),
-        "self_known": torch.zeros(B, T, 4),
+        "self_known": torch.zeros(B, T, 4), "dir": torch.full((B, T), -1, dtype=torch.long),
     }
     for i, r in enumerate(rs):
         n = len(r.y)
@@ -161,6 +165,8 @@ def collate(rs: list[Rally], player_ids: dict[str, int] | None = None) -> dict[s
         lk = ~np.isnan(r.land).any(1) & r.is_target
         b["land"][i, :n] = torch.from_numpy(np.nan_to_num(r.land)).float()
         b["land_known"][i, :n] = torch.from_numpy(lk)
+        if r.dirn is not None:
+            b["dir"][i, :n] = torch.from_numpy(r.dirn)
         if player_ids is not None:
             b["hitter"][i, :n] = torch.tensor([player_ids.get(h, 0) for h in r.hitter])
             b["opponent"][i, :n] = torch.tensor([player_ids.get(h, 0) for h in r.opponent])

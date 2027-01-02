@@ -190,6 +190,14 @@
       "match_tolerance_frames": 3,
       "gates": [],
       "note": "Gates come from board section 11; the end-to-end check is next-shot top-1 on video records within 2 pts of gold records."
+    },
+    "g1call": {
+      "name": "Next shot call (shot + direction)",
+      "unit": "target stroke with a known landing",
+      "primary": "nll",
+      "lower_is_better": true,
+      "gates": [],
+      "note": "mel Dec 21: the next-shot output is the call a player would make (shot group x straight/middle/cross; rallychain/calls.py). Same folds, accept rule and canary as g1. Pass marks to be set by mel after first numbers. Also reported: top1/top3/ece, nll split into shot and direction parts, 3x3 area top-1, baselines."
     }
   }
 }
