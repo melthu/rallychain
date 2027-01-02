@@ -8,7 +8,7 @@ Melvin Thu
 
 </div>
 
-RallyChain rebuilds a badminton rally in 3D from one broadcast camera, then gives the chance of every shot that could come next and where it will go. It covers elite singles, and is trained and scored on the stroke labels of [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects).
+RallyChain reconstructs badminton rallies in 3D from broadcast video and predicts the next shot and its direction. The data is elite singles, with stroke labels from [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects).
 
 ## Perception: video to 3D rally
 
@@ -17,7 +17,9 @@ RallyChain rebuilds a badminton rally in 3D from one broadcast camera, then give
   <img src="docs/figures/perception-light.svg" alt="Broadcast video goes in. Each frame is read for the court, the players and the shuttle, with 3D bodies and rackets in testing. Boosted trees find the hits, each flight is fitted with gravity and drag, and a 3D rally comes out." width="100%">
 </picture>
 
-One camera cannot see depth, so physics fills it in. The court lines give the camera's position, and the hits cut the rally into flights. Each flight is the path under gravity and drag that best matches the tracked shuttle, starting near the hitter and where the last flight ended. Players are flat cutouts at their feet for now. 3D bodies and rackets are in testing.
+The court lines are used to calibrate the camera. Boosted trees detect each hit and which player made it. The shuttle's path between two hits is fitted with gravity and air drag to match the tracked shuttle. Because a single camera gives no depth, each flight also has to start near the hitter, at the point where the previous one ended.
+
+Poses are still 2D, placed upright at each player's feet. 3D bodies and rackets are being tested.
 
 ## Next shot: 3D rally to next call
 
@@ -26,53 +28,54 @@ One camera cannot see depth, so physics fills it in. The court lines give the ca
   <img src="docs/figures/next_shot-light.svg" alt="The 3D rally so far goes into boosted trees, a flight transformer and a rally transformer. Their chances are mixed, adjusted by what each player did earlier in the match, and a chance for each call comes out." width="100%">
 </picture>
 
-A call is a shot plus a direction, such as "cross smash". There are 15 shots and 3 directions.
+The model predicts a call, meaning a shot and a direction (for example, cross smash). There are 15 shots and 3 directions. Three models are combined:
 
-- **Boosted trees** read one row per shot: positions, past flights, movement and player names.
-- **Flight transformer** reads the rally as a list of flights, predicts the next one, and names the shot.
-- **Rally transformer** reads hitter, opponent and shuttle about every 0.1 s. It first learns how they move, then the call. Its tokens follow [Birdseye](https://github.com/CiroZhang/Birdseye-v2).
-- **Player history** adjusts the mix after each rally, using what each player has hit so far in the match.
+- Boosted trees, with one row per shot: positions, past flights, movement and player names.
+- A flight transformer, which takes the rally as a sequence of flights and predicts the next one.
+- A rally transformer, with tokens for the hitter, opponent and shuttle about every 0.1 s. It is pretrained to predict movement. The token design is from [Birdseye](https://github.com/CiroZhang/Birdseye-v2).
 
-*Both drawings show a real rally: Momota v Axelsen, Malaysia Masters 2020 final. The forecast comes from models that never saw this match. Rackets are sketched in.*
+After each rally, the prediction is adjusted for what each player has hit so far in the match.
+
+*Example in both figures: Momota v Axelsen, Malaysia Masters 2020 final, which was not in the training data for this prediction. The rackets are illustrations, not tracked.*
 
 ## Results
 
-Everything is scored against ShuttleSet's labels, on matches the models did not train on (five folds). 14 more matches are locked for one final test.
+Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. Another 14 matches are held out for a final test.
 
-| Next call (52,927 strokes, 67 matches) | Log loss ↓ | Top call right | In top three |
+| Next call (52,927 strokes, 67 matches) | Log loss ↓ | Top-1 | Top-3 |
 |---|---:|---:|---:|
 | Baseline: how often each call follows the last shot | 2.189 | 27.1% | 58.5% |
 | **RallyChain, at the hit** | **1.836** | **37.4%** | **70.4%** |
 | RallyChain, 0.3 s before the hit | 1.959 | 33.1% | 65.9% |
 
-Our best model on ShuttleSet's hand labels gets 1.919 at the hit on the same strokes. Video does better because it also shows how the players move.
+The same task with ShuttleSet's labels as input, instead of video, gives a log loss of 1.919 at the hit.
 
-| Perception (69 matches) | |
+| Perception (69 matches) | Score |
 |---|---:|
-| Hits found within 3 frames (F1) | 0.94 |
-| Right player | 99% |
-| Right shot type, out of 18 | 78% |
-| Landing spot, median error | 0.51 m |
+| Hit F1 (within 3 frames) | 0.94 |
+| Hitter accuracy | 99% |
+| Shot type accuracy (18 types) | 78% |
+| Median landing error | 0.51 m |
 
-**Not solved yet:** rally start and end times come from ShuttleSet, the forecast moment is set from the known hit time, and the video is processed whole instead of live.
+Limitations: rally start and end times are taken from ShuttleSet, the prediction time is set using the known hit time, and the pipeline does not run live.
 
 ## Other models
 
-These read ShuttleSet's hand labels.
+These use ShuttleSet's labels as input.
 
-| Question | Answer so far |
+| Model | Result |
 |---|---|
-| Who will win the rally? | Close to a coin flip until the last two strokes (AUC 0.555 overall) |
-| What is the best shot? | The model's pick adds an estimated 2.3 points of win chance, not yet confirmed |
-| Can we simulate rallies? | Length and shot mix match real ones, but a classifier can still tell them apart (AUC 0.65) |
-| Do players have a stable style? | Partly: matched to their other matches in the top five 57% of the time, against 18% by chance |
+| Win probability | AUC 0.555. Only the last two strokes of a rally are much better than chance |
+| Best shot | Estimated gain of 2.3 points in win probability, not confirmed |
+| Rally simulator | Matches real rally length and shot mix. A classifier separates real from simulated with AUC 0.65 |
+| Playstyle | Finds the same player in the top 5 of 28 in 57% of cases (chance is 18%) |
 
 ## Code
 
-| Where | What |
+| Location | Contents |
 |---|---|
-| `rallychain/`, `scripts/` | Data loading, scoring, and the models on hand labels |
-| `splits/`, `results/` | Which match is in which set, and every scored run |
+| `rallychain/`, `scripts/` | Data loading, scoring, and the models that use ShuttleSet's labels |
+| `splits/`, `results/` | Train and test splits, and scores of every run |
 | Branch [`claude/perception-hillclimb`](https://github.com/melthu/rallychain/tree/claude/perception-hillclimb) | Perception |
 | [PR 29](https://github.com/melthu/rallychain/pull/29) | Next shot from the 3D rally |
 | [PR 30](https://github.com/melthu/rallychain/pull/30) | Interactive 3D rally viewer |
