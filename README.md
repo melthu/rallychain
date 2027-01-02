@@ -10,7 +10,7 @@ Melvin Thu
 
 RallyChain reconstructs badminton rallies in 3D from broadcast video and predicts the next shot and its direction. The data is elite singles, with stroke labels from [ShuttleSet and ShuttleSet22](https://github.com/wywyWang/CoachAI-Projects).
 
-## Perception: video to 3D rally
+## Rally reconstruction: video to 3D rally
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/figures/perception-dark.svg">
@@ -50,7 +50,7 @@ Scores are against ShuttleSet's labels, using 5-fold cross-validation by match. 
 
 The same task with ShuttleSet's labels as input, instead of video, gives a log loss of 1.919 at the hit.
 
-| Perception (69 matches) | Score |
+| Rally reconstruction (69 matches) | Score |
 |---|---:|
 | Hit F1 (within 3 frames) | 0.94 |
 | Hitter accuracy | 99% |
@@ -76,7 +76,7 @@ These use ShuttleSet's labels as input.
 |---|---|
 | `rallychain/`, `scripts/` | Data loading, scoring, and the models that use ShuttleSet's labels |
 | `splits/`, `results/` | Train and test splits, and scores of every run |
-| Branch [`claude/perception-hillclimb`](https://github.com/melthu/rallychain/tree/claude/perception-hillclimb) | Perception |
+| Branch [`claude/perception-hillclimb`](https://github.com/melthu/rallychain/tree/claude/perception-hillclimb) | Rally reconstruction |
 | [PR 29](https://github.com/melthu/rallychain/pull/29) | Next shot from the 3D rally |
 | [PR 30](https://github.com/melthu/rallychain/pull/30) | Interactive 3D rally viewer |
 
