@@ -1,6 +1,7 @@
-# Markdown stays local: only the README is published
+# Markdown stays local: only the README and the figure style rules are published
 *.md
 !/README.md
+!/docs/figures/style/STYLE.md
 
 # Data, video, model weights
 data/
