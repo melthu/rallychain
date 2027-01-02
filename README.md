@@ -48,7 +48,7 @@ The court lines are used to calibrate the camera. Boosted trees detect each hit 
   <img src="docs/figures/next_shot-light.svg" alt="The 3D rally so far goes into three models: boosted trees, a flight transformer and a rally transformer with track attention, frame attention and feed-forward layers. Their chances are mixed, adjusted by what each player has played more or less than expected in earlier rallies of the match, and a chance for every next shot comes out: straight clear 35%, straight drop 25%, cross drop 15%, cross clear 9%." width="100%">
 </picture>
 
-The model predicts a call, meaning a shot and a direction (for example, cross smash). There are 15 shots and 3 directions. Three models are combined:
+The model predicts a call, meaning a shot and a direction (for example, cross smash). ShuttleSet's 18 shot types are grouped into 15 shots, and there are 3 directions. Three models are combined:
 
 - Boosted trees, with one row per shot: positions, past flights, movement and player names.
 - A flight transformer, which takes the rally as a sequence of flights and predicts the next one.
