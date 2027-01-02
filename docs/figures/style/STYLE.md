@@ -12,6 +12,8 @@ Layers, counts and percentages come from the code and from real runs, never from
 
 ## Words
 - One name per thing, in every figure: Hitter, Opponent, Shuttle, Racket, Shot (18 types), Direction (given the shot), 2D pose (until the models get 3D joints), position, velocity (court position only), positional encoding (order in the sequence).
+- A token row is one player for the whole rally. Hitter = the player whose shot is predicted. Where the network runs once from each side (win probability), the rows are Player 1 and Player 2, and the two runs are drawn side by side, "Seen by" each player, with that player's token on top.
+- Read every label as someone who has never seen the model: what does it mean, whose number is it, at what moment? If that takes a guess, change the label or the picture. A note under a model says what it predicts.
 - Gray notes under a name: one line, lowercase, things separated by commas. Never "+" or a dash. Two words that belong together can take "and" ("who and when").
 - Extra detail in a subtitle goes in parentheses: "one row per shot (237 numbers)".
 - Short, no formulas. Names of standard parts only.
@@ -38,5 +40,6 @@ Layers, counts and percentages come from the code and from real runs, never from
 - Hits are numbered in the hitter's color. Predicted shots are yellow like every flight, lettered A to D in white, thicker = likelier, and joined to the list by the letter.
 - Input and output boxes are the same height. Arrows split from the middle of the input box. Video = one strip of film, never separate frames. A 3D rally box always has the court, the hits timeline, then the color list (dashed gray = planned, dashed purple = testing).
 - Several small models side by side: each gets a picture of what it does, its name above and its answer next to it, and their lines join where the answers are combined. No stack of boxes that only hold words.
+- Output boxes end in the same rows: mark, name, a short gray note on what really happened, percent, gray bar.
 - Charts: solid thin grid lines, the line in the player's color, the same numbered hits under it.
 - Real rally and real numbers. Sketched lines are dashed.
