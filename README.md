@@ -26,19 +26,12 @@ The data is broadcast professional singles matches from ShuttleSet [1] and Shutt
 
 ```
 94 matches
-
-          72 in 5 folds         8       14
-      ┌───┬───┬───┬───┬───┐ ┌───────┐ ┌─────┐
-Run 1 │███│   │   │   │   │ │       │ │     │
-Run 2 │   │███│   │   │   │ │ over- │ │final│
-Run 3 │   │   │███│   │   │ │fitting│ │test │
-Run 4 │   │   │   │███│   │ │ check │ │     │
-Run 5 │   │   │   │   │███│ │       │ │     │
-      └───┴───┴───┴───┴───┘ └───────┘ └─────┘
-      ███ scored   blank: trained on
+├── 72  5-fold cross-validation, split by match
+├──  8  overfitting check, kept out of the folds
+└── 14  final test, the newest matches
 ```
 
-The 8 matches are kept out of the folds, to check that choosing models by their fold scores hasn't overfit to the folds. Some scores cover fewer than 72 matches, because 3 have no usable video and 2 more have damaged video.
+Scores cover 69 or 67 of the 72 matches, because the rest have missing or damaged video.
 
 ## Rally reconstruction
 
