@@ -33,7 +33,7 @@ f.key(26, MID + 142, c.WHO)
 X, W = 8 + IN + 44, 714
 ROWS = ((TOP, 198, TOP + 118), (TOP + 210, 444, TOP + 210 + 222), (TOP + 666, 610, TOP + 666 + 305))
 for (y, h, m), tint, name, note in zip(ROWS, ("green", "cream", "bluepanel"), ("Boosted trees", "Flight transformer", "Rally transformer"),
-                                       ("one row per shot (237 numbers)", "one shot at a time", "one moment at a time (0.1 s)")):
+                                       ("one row per shot (237 numbers)", "one shot at a time", "one moment at a time")):
     f.panel(X, y, W, h, tint, name, note)
     f.bend([(8 + IN + 2, MID), (8 + IN + 20, MID), (8 + IN + 20, m), (X - 3, m)])
     f.bend([(X + W + 2, m), (X + W + 20, m), (X + W + 20, MID), (X + W + 41, MID)])
@@ -128,6 +128,7 @@ f.embed(X, y0 + 302, "Racket", "planned", None, y, planned=True)
 f.down(X + 241, y - 12, y - 3)
 f.tokens(X + 18, y, ("red", "blue", "yellow", None), 8, 27, 18, (30, 21))
 f.time(X + 18, X + 120, y + 102)
+f.note(X + 130, y + 107, "every 0.1 s", "start")
 f.arrow(X + 260, X + 316, y + 40)
 f.wave(X + 290, y0 + 520)
 f.note(X + 269, y0 + 517, ("positional", "encoding"), "end")

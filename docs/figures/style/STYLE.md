@@ -29,6 +29,7 @@ Layers, counts and percentages come from the code and from real runs, never from
 
 ## Models
 - Every transformer gets the same open block, read bottom to top, with its number of layers at the top right.
+- How far apart the tokens are goes after the time arrow ("every 0.1 s"), not in the subtitle.
 - A box holds the step, never its result: the numbers that come out are drawn after an arrow.
 - Input name, its own MLP, its token, then the tokens over time, then the block, then named heads.
 - Tokens are plain cells. Things in the same moment are stacked, things in order run left to right. Two colors touching = one token holding both.
