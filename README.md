@@ -80,7 +80,7 @@ These read ShuttleSet's hand labels.
 ```bash
 pip install -r requirements.txt
 GIT_LFS_SKIP_SMUDGE=1 git clone https://github.com/wywyWang/CoachAI-Projects ~/data/coachai-projects
-python scripts/eval/run.py g1 lgbm_fe5_tuned --splits A --seeds 0   # train and score next shot on hand labels
+python scripts/eval/run.py g1 lgbm_fe5_tuned --splits A --seeds 0   # one next-shot model
 python scripts/eval/status.py                                       # current results
 ```
 
